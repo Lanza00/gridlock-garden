@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
 import { Sfx } from '../audio';
+import { onInstallAvailable, promptInstall } from '../install';
 import { BOARD_PAD, CELL, FONT, GAP, HEIGHT, WIDTH } from '../layout';
 import { BOARD_SIZE } from '../logic/board';
+import { dragMultiplier, dragPosition, type DragOrigin } from '../logic/drag';
 import { Game, TRAY_SIZE, type PlaceResult } from '../logic/game';
 import { clearPattern, gameOverPattern, placePattern } from '../logic/haptics';
 import type { Cell, Piece } from '../logic/pieces';
@@ -27,7 +29,8 @@ const PANEL_W = WIDTH - PANEL_X * 2;
 interface Drag {
   index: number;
   container: Phaser.GameObjects.Container;
-  lift: number;
+  /** Where the drag began; touch drags move the piece further than the finger (see logic/drag.ts). */
+  origin: DragOrigin;
   row: number;
   col: number;
   valid: boolean;
@@ -237,6 +240,26 @@ export class GameScene extends Phaser.Scene {
 
     this.undoText = this.makeButton(64, 118, '↶ Undo', () => this.undoMove());
     this.makeButton(WIDTH - 64, 118, '✿ Hint', () => this.showHint());
+
+    // Shown only when the browser offers to install the game as an app.
+    const install = this.add
+      .text(WIDTH / 2, HEIGHT - 14, '⬇ Install app', {
+        fontFamily: FONT,
+        fontSize: '17px',
+        color: css(t.accent),
+        fontStyle: 'bold',
+        padding: { x: 10, y: 4 },
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(20)
+      .setVisible(false)
+      .setInteractive({ useHandCursor: true });
+    install.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => {
+      e.stopPropagation();
+      void promptInstall();
+    });
+    const unsubscribe = onInstallAvailable((available) => install.setVisible(available));
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, unsubscribe);
   }
 
   private updateUndoButton(): void {
@@ -342,10 +365,17 @@ export class GameScene extends Phaser.Scene {
 
     this.hideHint();
     this.tweens.killTweensOf(container);
+    const { w, h } = this.pieceSize(this.state.tray[index]!);
+    const lift = pointer.wasTouch ? LIFT_TOUCH : LIFT_MOUSE;
     this.drag = {
       index,
       container,
-      lift: pointer.wasTouch ? LIFT_TOUCH : LIFT_MOUSE,
+      origin: {
+        pointer: { x: pointer.x, y: pointer.y },
+        // Start centred on the finger and floating above it.
+        piece: { x: pointer.x - w / 2, y: pointer.y - h - lift },
+        multiplier: dragMultiplier(pointer.wasTouch),
+      },
       row: -1,
       col: -1,
       valid: false,
@@ -361,8 +391,7 @@ export class GameScene extends Phaser.Scene {
     if (!drag) return;
     const piece = this.state.tray[drag.index]!;
     const { w, h } = this.pieceSize(piece);
-    const x = pointer.x - w / 2;
-    const y = pointer.y - h - drag.lift;
+    const { x, y } = dragPosition(drag.origin, pointer, { width: w, height: h }, { width: WIDTH, height: HEIGHT });
     drag.container.setPosition(x, y);
 
     const col = Math.round((x - GRID_X) / STEP);

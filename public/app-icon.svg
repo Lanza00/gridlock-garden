@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Source for the app icons. Regenerate the PNGs with: npm run icons -->
+  <rect width="512" height="512" fill="#fbf6ec"/>
+  <rect x="76" y="76" width="360" height="360" rx="44" fill="#eee3cc"/>
+  <g>
+    <!-- tile: blush -->
+    <rect x="100" y="100" width="148" height="148" rx="28" fill="#e4919f"/>
+    <rect x="100" y="100" width="148" height="136" rx="28" fill="#f7b7c3"/>
+    <rect x="118" y="114" width="80" height="16" rx="8" fill="#fff" opacity=".35"/>
+    <!-- tile: mint -->
+    <rect x="264" y="100" width="148" height="148" rx="28" fill="#93c897"/>
+    <rect x="264" y="100" width="148" height="136" rx="28" fill="#bfe3c0"/>
+    <rect x="282" y="114" width="80" height="16" rx="8" fill="#fff" opacity=".35"/>
+    <!-- tile: sky -->
+    <rect x="100" y="264" width="148" height="148" rx="28" fill="#8dbbe0"/>
+    <rect x="100" y="264" width="148" height="136" rx="28" fill="#b9d8f0"/>
+    <rect x="118" y="278" width="80" height="16" rx="8" fill="#fff" opacity=".35"/>
+    <!-- empty slot with a blooming flower -->
+    <rect x="264" y="264" width="148" height="148" rx="28" fill="#e6dac2"/>
+  </g>
+  <g fill="#fff" opacity=".6">
+    <circle cx="174" cy="152" r="12"/><circle cx="190" cy="168" r="12"/><circle cx="174" cy="184" r="12"/><circle cx="158" cy="168" r="12"/>
+    <circle cx="338" cy="152" r="12"/><circle cx="354" cy="168" r="12"/><circle cx="338" cy="184" r="12"/><circle cx="322" cy="168" r="12"/>
+    <circle cx="174" cy="316" r="12"/><circle cx="190" cy="332" r="12"/><circle cx="174" cy="348" r="12"/><circle cx="158" cy="332" r="12"/>
+  </g>
+  <circle cx="174" cy="168" r="9" fill="#e4919f"/>
+  <circle cx="338" cy="168" r="9" fill="#93c897"/>
+  <circle cx="174" cy="332" r="9" fill="#8dbbe0"/>
+  <g fill="#d3c4ee">
+    <circle cx="338" cy="306" r="24"/><circle cx="370" cy="338" r="24"/><circle cx="338" cy="370" r="24"/><circle cx="306" cy="338" r="24"/>
+  </g>
+  <circle cx="338" cy="338" r="18" fill="#f6e6a1"/>
+</svg>

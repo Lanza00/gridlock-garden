@@ -1,8 +1,11 @@
 import Phaser from 'phaser';
+import { listenForInstallPrompt } from './install';
 import { GameScene } from './scenes/GameScene';
 import { HEIGHT, WIDTH } from './layout';
 import { safeLocalStorage } from './logic/storage';
 import { css, loadTheme } from './themes';
+
+listenForInstallPrompt();
 
 // Paint the page in the saved (or system-preferred) theme straight away, before Phaser boots.
 const startTheme = loadTheme(safeLocalStorage());
