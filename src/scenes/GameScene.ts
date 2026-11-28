@@ -8,6 +8,21 @@ import { Game, TRAY_SIZE, type PlaceResult } from '../logic/game';
 import { clearPattern, gameOverPattern, placePattern } from '../logic/haptics';
 import type { Cell, Piece } from '../logic/pieces';
 import { averageScore, emptyStats, loadStats, recordGame, saveStats, type Stats } from '../logic/stats';
+import {
+  canSubmit,
+  cleanNickname,
+  findPlayer,
+  LeaderboardClient,
+  loadNickname,
+  loadPostedBest,
+  NICKNAME_MAX,
+  nicknameProblem,
+  readConfig,
+  saveNickname,
+  savePostedBest,
+  type Board,
+} from '../logic/leaderboard';
+import { loadSavedGame, saveGame } from '../logic/save';
 import { loadBest, safeLocalStorage, saveBest } from '../logic/storage';
 import { css, loadTheme, saveTheme, THEMES, type Theme, type ThemeId } from '../themes';
 
@@ -36,9 +51,15 @@ interface Drag {
   valid: boolean;
 }
 
-/** Data passed to scene.restart so a theme change keeps the game in progress. */
+/** Data passed to scene.restart so a theme change keeps the game in progress (and the home screen open). */
+/** Escapes text before putting it in HTML (nicknames come from other players). */
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
 interface SceneData {
   game?: Game;
+  home?: boolean;
 }
 
 /** Renders the pure `Game` state and turns pointer input into moves. */
@@ -67,6 +88,20 @@ export class GameScene extends Phaser.Scene {
   private overlay?: Phaser.GameObjects.Container;
   /** Theme picker or stats dialog. */
   private modal?: Phaser.GameObjects.Container;
+  /** Start menu shown on launch and from the home button. */
+  private home?: Phaser.GameObjects.Container;
+  private homePetals?: Phaser.Time.TimerEvent;
+  /** HTML elements (nickname box, scrolling list) that live alongside the game over screen or a dialog. */
+  private overlayDom: Phaser.GameObjects.DOMElement[] = [];
+  private modalDom: Phaser.GameObjects.DOMElement[] = [];
+
+  private readonly leaderboard = new LeaderboardClient(readConfig(import.meta.env as Record<string, string | undefined>));
+  private lbBoard: Board = 'weekly';
+  /** Bumped on every leaderboard load, so a slow reply for an old tab is ignored. */
+  private lbRequest = 0;
+  private posting = false;
+  /** The last game posted from this page, so it isn't offered again after an undo. */
+  private postedGameId?: string;
 
   constructor() {
     super('game');
@@ -75,11 +110,17 @@ export class GameScene extends Phaser.Scene {
   create(data: SceneData = {}): void {
     this.theme = loadTheme(this.store);
     this.stats = loadStats(this.store);
-    this.state = data.game ?? new Game({ best: loadBest(this.store) });
+    const best = loadBest(this.store);
+    const saved = data.game ? null : loadSavedGame(this.store);
+    this.state = data.game ?? (saved ? Game.fromState(saved, { best }) : new Game({ best }));
+    this.home = undefined;
     this.sfx = new Sfx(this.store);
     this.drag = null;
     this.overlay = undefined;
     this.modal = undefined;
+    this.overlayDom = [];
+    this.modalDom = [];
+    this.posting = false;
     this.trayPieces = [];
 
     this.cameras.main.setBackgroundColor(this.theme.background);
@@ -105,6 +146,7 @@ export class GameScene extends Phaser.Scene {
     this.scoreText.setText(String(this.state.score));
     this.buildTray(!data.game);
     this.updateUndoButton();
+    if (data.home ?? true) this.showHome(false);
 
     this.input.on('pointerdown', this.onPointerDown, this);
     this.input.on('pointermove', this.onPointerMove, this);
@@ -229,8 +271,8 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.updateBest();
 
-    this.makeButton(44, 44, '↻', () => this.restart()).setFontSize(28);
-    this.makeButton(106, 44, '📊', () => this.openStats());
+    this.makeButton(44, 44, '🏠', () => this.showHome());
+    this.makeButton(106, 44, '↻', () => this.restart()).setFontSize(28);
     this.makeButton(WIDTH - 118, 44, '🎨', () => this.openThemePicker());
     this.muteText = this.makeButton(WIDTH - 46, 44, '', () => {
       this.sfx.toggleMute();
@@ -357,7 +399,7 @@ export class GameScene extends Phaser.Scene {
 
   private onPointerDown(pointer: Phaser.Input.Pointer): void {
     this.sfx.unlock();
-    if (this.drag || this.overlay || this.modal || this.state.over) return;
+    if (this.drag || this.overlay || this.modal || this.home || this.state.over) return;
     if (pointer.y < TRAY_Y - 110 || pointer.y > TRAY_Y + 110) return;
     const index = Phaser.Math.Clamp(Math.floor((pointer.x - BOARD_X) / SLOT_W), 0, TRAY_SIZE - 1);
     const container = this.trayPieces[index];
@@ -505,11 +547,17 @@ export class GameScene extends Phaser.Scene {
     if (result.refilled) this.buildTray(true);
     else this.refreshTrayFit();
     this.updateUndoButton();
+    this.autosave();
 
     if (result.gameOver) {
       this.recordCurrentGame();
       this.time.delayedCall(lineCount > 0 ? 900 : 600, () => this.showGameOver());
     }
+  }
+
+  /** Keeps the unfinished game in storage for Continue; a finished game clears it. */
+  private autosave(): void {
+    saveGame(this.store, this.state.toState());
   }
 
   /** Saves the current game to the lifetime stats. Re-recording the same game replaces its entry. */
@@ -623,13 +671,21 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** A pill-shaped button. `filled` uses the accent colour, otherwise the soft button colour. */
-  private pill(x: number, y: number, w: number, label: string, filled: boolean, onClick: () => void): Phaser.GameObjects.GameObject[] {
+  private pill(
+    x: number,
+    y: number,
+    w: number,
+    label: string,
+    filled: boolean,
+    onClick: () => void,
+    h = 54,
+    fontSize = 22,
+  ): Phaser.GameObjects.GameObject[] {
     const t = this.theme;
-    const h = 54;
     const bg = this.add.graphics();
     bg.fillStyle(filled ? t.accent : t.button, 1);
     bg.fillRoundedRect(x - w / 2, y - h / 2, w, h, h / 2);
-    const label_ = this.text(x, y, label, 22, filled ? t.onAccent : t.text, true);
+    const label_ = this.text(x, y, label, fontSize, filled ? t.onAccent : t.text, true);
     const hit = this.add
       .zone(x, y, w, h)
       .setInteractive({ useHandCursor: true })
@@ -650,6 +706,8 @@ export class GameScene extends Phaser.Scene {
   private closeModal(): void {
     this.modal?.destroy();
     this.modal = undefined;
+    this.modalDom.forEach((d) => d.destroy());
+    this.modalDom = [];
   }
 
   private closeButton(top: number): Phaser.GameObjects.Text {
@@ -719,7 +777,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     // Rebuild every visual in the new colours while keeping the game in progress.
-    this.scene.restart({ game: this.state } satisfies SceneData);
+    this.scene.restart({ game: this.state, home: !!this.home } satisfies SceneData);
   }
 
   // ------------------------------------------------------------------- stats
@@ -812,43 +870,265 @@ export class GameScene extends Phaser.Scene {
     this.sfx.gameOver();
     this.sfx.vibrate(gameOverPattern());
     const t = this.theme;
+    const summary = this.state.summary();
     const canRescue = this.state.canUndo();
-    const panelH = canRescue ? 390 : 330;
     const newBest = this.state.score > 0 && this.state.score >= this.state.best;
+    // Offer the leaderboard when it's set up and this game hasn't been posted yet.
+    const offerPost = this.leaderboard.configured && canSubmit(summary);
+    const alreadyPosted = this.postedGameId === summary.id;
 
-    const items = this.panel(310, panelH);
+    // Work out the layout first so the panel is the right height.
+    const top = offerPost ? 270 : 310;
+    const titleY = top + 55;
+    const scoreY = titleY + 72;
+    const bestY = scoreY + 62;
+    const postY = bestY + 66;
+    const againY = (offerPost ? postY + 34 : bestY) + 72;
+    const rescueY = againY + 72;
+    const bottom = (canRescue ? rescueY : againY) + 48;
+
+    const items = this.panel(top, bottom - top);
     items.push(
-      this.text(WIDTH / 2, 365, 'No room to grow', 32, t.text, true),
-      this.text(WIDTH / 2, 440, String(this.state.score), 68, t.text, true),
-      this.text(WIDTH / 2, 505, newBest ? 'New best score!' : `Best ${this.state.best}`, 22, newBest ? t.accent : t.textSoft, newBest),
-      ...this.pill(WIDTH / 2, 576, 220, 'Plant again', true, () => this.restart()),
+      this.text(WIDTH / 2, titleY, 'No room to grow', 32, t.text, true),
+      this.text(WIDTH / 2, scoreY, String(this.state.score), 68, t.text, true),
+      this.text(WIDTH / 2, bestY, newBest ? 'New best score!' : `Best ${this.state.best}`, 22, newBest ? t.accent : t.textSoft, newBest),
     );
+
+    if (offerPost) {
+      const status = this.text(WIDTH / 2, postY + 44, '', 17, t.textSoft);
+      items.push(status);
+      if (alreadyPosted) {
+        status.setY(postY).setText('✓ Posted to the leaderboard').setColor(css(t.accent));
+      } else {
+        const input = this.nicknameInput(PANEL_X + 24 + 125, postY, 250);
+        const post = this.pill(WIDTH - PANEL_X - 24 - 62, postY, 124, 'Post', true, () => void this.postScore(input, post, status), 50, 21);
+        items.push(...post);
+        input.addListener('keydown');
+        input.on('keydown', (e: KeyboardEvent) => {
+          if (e.key === 'Enter') void this.postScore(input, post, status);
+        });
+      }
+    }
+
+    items.push(...this.pill(WIDTH / 2, againY, 220, 'Plant again', true, () => this.restart()));
     if (canRescue) {
       items.push(
-        this.text(WIDTH / 2, 650, '↶ Undo last move (1 left)', 20, t.accent, true)
+        this.text(WIDTH / 2, rescueY, '↶ Undo last move (1 left)', 20, t.accent, true)
           .setPadding(12, 8, 12, 8)
           .setInteractive({ useHandCursor: true })
           .on('pointerdown', () => this.undoMove()),
       );
     }
+
     this.overlay = this.add.container(0, 0, items).setDepth(100).setAlpha(0);
     this.tweens.add({ targets: this.overlay, alpha: 1, duration: 300 });
 
     if (newBest) {
       for (let i = 0; i < 6; i++) {
         this.time.delayedCall(i * 120, () =>
-          this.petalBurst(Phaser.Math.Between(120, WIDTH - 120), Phaser.Math.Between(330, 420), i % t.tiles.length),
+          this.petalBurst(Phaser.Math.Between(120, WIDTH - 120), Phaser.Math.Between(top + 20, top + 110), i % t.tiles.length),
         );
       }
     }
+  }
+
+  /** Closes the game over screen, including its HTML nickname box. */
+  private destroyOverlay(): void {
+    this.overlay?.destroy();
+    this.overlay = undefined;
+    this.overlayDom.forEach((d) => d.destroy());
+    this.overlayDom = [];
+  }
+
+  /** An HTML text box (so phones show their keyboard), styled to match the theme and remembered between games. */
+  private nicknameInput(x: number, y: number, width: number): Phaser.GameObjects.DOMElement {
+    const t = this.theme;
+    const el = document.createElement('input');
+    el.type = 'text';
+    el.maxLength = NICKNAME_MAX;
+    el.placeholder = 'Your nickname';
+    el.setAttribute('autocomplete', 'nickname');
+    el.spellcheck = false;
+    el.value = loadNickname(this.store);
+    Object.assign(el.style, {
+      width: `${width}px`,
+      height: '50px',
+      boxSizing: 'border-box',
+      padding: '0 14px',
+      borderRadius: '25px',
+      border: `2px solid ${css(t.slotShade)}`,
+      background: css(t.board),
+      color: css(t.text),
+      font: `bold 20px ${FONT}`,
+      textAlign: 'center',
+      outline: 'none',
+      userSelect: 'text',
+      webkitUserSelect: 'text',
+      touchAction: 'auto',
+    } satisfies Partial<CSSStyleDeclaration>);
+    const dom = this.add.dom(x, y, el).setDepth(101);
+    this.overlayDom.push(dom);
+    return dom;
+  }
+
+  private async postScore(
+    input: Phaser.GameObjects.DOMElement,
+    post: Phaser.GameObjects.GameObject[],
+    status: Phaser.GameObjects.Text,
+  ): Promise<void> {
+    if (this.posting) return;
+    const t = this.theme;
+    const el = input.node as HTMLInputElement;
+    const name = cleanNickname(el.value);
+    const problem = nicknameProblem(name);
+    if (problem) {
+      status.setText(problem).setColor(css(t.textSoft));
+      el.focus();
+      return;
+    }
+    const summary = this.state.summary();
+    this.posting = true;
+    status.setText('Posting…').setColor(css(t.textSoft));
+    const res = await this.leaderboard.submit(name, summary);
+    this.posting = false;
+    if (!status.active) return; // the screen was closed while posting
+
+    if (!res.ok && res.error !== 'duplicate') {
+      status.setText(res.message).setColor(css(t.textSoft));
+      return;
+    }
+    saveNickname(this.store, name);
+    savePostedBest(this.store, summary.score);
+    this.postedGameId = summary.id;
+    el.blur();
+    input.setVisible(false);
+    post.forEach((o) => (o as unknown as Phaser.GameObjects.Components.Visible).setVisible?.(false));
+    status.setY(input.y).setText('✓ Posted!').setColor(css(t.accent));
+
+    const [week, all] = await Promise.all([
+      this.leaderboard.rank(summary.score, 'weekly'),
+      this.leaderboard.rank(summary.score, 'all_time'),
+    ]);
+    if (status.active && week.ok && all.ok) {
+      status.setText(`✓ Posted! #${week.value} this week · #${all.value} all time`);
+    }
+  }
+
+  // ------------------------------------------------------------- leaderboard
+
+  private openLeaderboard(board: Board = this.lbBoard): void {
+    const t = this.theme;
+    this.lbBoard = board;
+    const top = 110;
+    const height = 740;
+    const items = this.panel(top, height, () => this.closeModal());
+    items.push(this.text(WIDTH / 2, top + 40, '🏆 Leaderboard', 28, t.text, true), this.closeButton(top));
+
+    // Tabs.
+    items.push(
+      ...this.pill(WIDTH / 2 - 92, top + 100, 172, 'This week', board === 'weekly', () => this.openLeaderboard('weekly'), 46, 19),
+      ...this.pill(WIDTH / 2 + 92, top + 100, 172, 'All time', board === 'all_time', () => this.openLeaderboard('all_time'), 46, 19),
+    );
+
+    // The list is HTML so it can scroll through all 50 rows.
+    const listW = PANEL_W - 48;
+    const listH = 470;
+    const list = document.createElement('div');
+    Object.assign(list.style, {
+      width: `${listW}px`,
+      height: `${listH}px`,
+      overflowY: 'auto',
+      boxSizing: 'border-box',
+      borderRadius: '16px',
+      background: css(t.board),
+      color: css(t.text),
+      font: `18px ${FONT}`,
+      padding: '6px',
+      touchAction: 'pan-y',
+      overscrollBehavior: 'contain',
+    } satisfies Partial<CSSStyleDeclaration>);
+    list.innerHTML = this.lbMessage('Loading…');
+    const dom = this.add.dom(WIDTH / 2, top + 140 + listH / 2, list).setDepth(201);
+
+    const you = this.text(WIDTH / 2, top + height - 52, '', 18, t.textSoft);
+    items.push(you);
+    this.openModal(items);
+    this.modalDom.push(dom);
+
+    const request = ++this.lbRequest;
+    void this.loadLeaderboard(board, list, you, request);
+  }
+
+  private lbMessage(text: string): string {
+    return `<div style="height:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:${css(
+      this.theme.textSoft,
+    )}">${escapeHtml(text)}</div>`;
+  }
+
+  private async loadLeaderboard(board: Board, list: HTMLDivElement, you: Phaser.GameObjects.Text, request: number): Promise<void> {
+    const t = this.theme;
+    const stale = () => request !== this.lbRequest || !you.active;
+    if (!this.leaderboard.configured) {
+      list.innerHTML = this.lbMessage('The online leaderboard is offline right now.');
+      return;
+    }
+    const res = await this.leaderboard.top(board);
+    if (stale()) return;
+    if (!res.ok) {
+      list.innerHTML = this.lbMessage(res.error === 'offline' ? "You're offline. Connect to see the leaderboard." : res.message);
+      you.setText('Leaderboard offline');
+      return;
+    }
+
+    const rows = res.value;
+    const nickname = loadNickname(this.store);
+    const mine = findPlayer(rows, nickname);
+    if (rows.length === 0) {
+      list.innerHTML = this.lbMessage(board === 'weekly' ? 'No scores this week yet. Be the first!' : 'No scores yet. Be the first!');
+    } else {
+      const medal = ['🥇', '🥈', '🥉'];
+      list.innerHTML = rows
+        .map((r, i) => {
+          const me = i === mine;
+          return `<div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;${
+            me ? `background:${css(t.accent)};color:${css(t.onAccent)};font-weight:bold;` : i % 2 ? '' : `background:${css(t.slot)};`
+          }">
+            <span style="width:34px;text-align:right;opacity:.8">${medal[i] ?? i + 1}</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.nickname)}${me ? ' (you)' : ''}</span>
+            <span style="font-weight:bold">${r.score.toLocaleString()}</span>
+          </div>`;
+        })
+        .join('');
+    }
+
+    // Your rank line.
+    if (mine >= 0) {
+      you.setText(`You're #${mine + 1} ${board === 'weekly' ? 'this week' : 'of all time'} with ${rows[mine].score.toLocaleString()}`).setColor(css(t.accent));
+      return;
+    }
+    const postedBest = loadPostedBest(this.store);
+    if (!nickname || postedBest === 0) {
+      you.setText('Finish a game to post your score');
+      return;
+    }
+    if (board === 'weekly') {
+      you.setText(`Not in this week's top 50 yet. Keep playing!`);
+      return;
+    }
+    const rank = await this.leaderboard.rank(postedBest, board);
+    if (stale()) return;
+    you.setText(
+      rank.ok
+        ? `Your best ${postedBest.toLocaleString()} is #${rank.value} of all time`
+        : `Your best posted score: ${postedBest.toLocaleString()}`,
+    );
   }
 
   // ------------------------------------------------------------ undo & hint
 
   private undoMove(): void {
     if (this.drag || !this.state.undo()) return;
-    this.overlay?.destroy();
-    this.overlay = undefined;
+    this.destroyOverlay();
     this.hideHint();
     this.syncBoardTiles();
     this.buildTray(false);
@@ -858,6 +1138,7 @@ export class GameScene extends Phaser.Scene {
     saveBest(this.store, this.state.best);
     this.updateBest();
     this.updateUndoButton();
+    this.autosave();
     this.sfx.pickUp();
     this.popup('Rewound!', WIDTH / 2, BOARD_Y + BOARD_PX / 2, 36, css(this.theme.accent));
   }
@@ -916,8 +1197,7 @@ export class GameScene extends Phaser.Scene {
     // A game abandoned part way still counts as played. A finished game was already recorded.
     if (!this.state.over && this.state.moves > 0) this.recordCurrentGame();
 
-    this.overlay?.destroy();
-    this.overlay = undefined;
+    this.destroyOverlay();
     this.closeModal();
     this.drag = null; // its container is destroyed by buildTray below
     this.hideGhost();
@@ -933,5 +1213,188 @@ export class GameScene extends Phaser.Scene {
     this.scoreText.setText('0');
     this.updateBest();
     this.buildTray(true);
+    this.autosave();
+  }
+
+  // ------------------------------------------------------------- home screen
+
+  private canContinue(): boolean {
+    return this.state.moves > 0 && !this.state.over;
+  }
+
+  /** The start menu: logo with falling petals, Play / Continue, and the smaller menu buttons. */
+  private showHome(animate = true): void {
+    if (this.drag) return;
+    this.hideHome(false);
+    this.closeModal();
+    this.hideHint();
+    if (this.state.over) this.destroyOverlay();
+    const t = this.theme;
+    const items: Phaser.GameObjects.GameObject[] = [];
+
+    // Solid background that also blocks taps from reaching the board underneath.
+    items.push(this.add.rectangle(0, 0, WIDTH, HEIGHT, t.background).setOrigin(0).setInteractive());
+    const petalLayer = this.add.container(0, 0);
+    items.push(petalLayer);
+
+    // Logo: a little 2x2 bed of tiles, with one slot left for a slowly turning flower.
+    const logoY = 215;
+    const s = 1.45;
+    const off = (CELL * s + 8) / 2;
+    const logoTiles: [number, number, number][] = [
+      [-1, -1, 0],
+      [1, -1, 3],
+      [-1, 1, 4],
+    ];
+    logoTiles.forEach(([dx, dy, color], i) => {
+      const img = this.add.image(WIDTH / 2 + dx * off, logoY + dy * off, this.tileKey(color)).setScale(s);
+      items.push(img);
+      if (animate) {
+        img.setScale(0);
+        this.tweens.add({ targets: img, scale: s, delay: 120 + i * 90, duration: 380, ease: 'Back.easeOut' });
+      }
+    });
+    const slot = this.add.image(WIDTH / 2 + off, logoY + off, `${t.id}-slot`).setScale(s);
+    const flower = this.add.graphics({ x: WIDTH / 2 + off, y: logoY + off });
+    flower.fillStyle(t.tiles[5], 1);
+    for (const [fx, fy] of [[0, -14], [14, 0], [0, 14], [-14, 0]]) flower.fillCircle(fx, fy, 13);
+    flower.fillStyle(t.tiles[2], 1);
+    flower.fillCircle(0, 0, 10);
+    this.tweens.add({ targets: flower, angle: 360, duration: 12000, repeat: -1 });
+    items.push(slot, flower);
+
+    items.push(
+      this.text(WIDTH / 2, 360, 'Gridlock Garden', 46, t.accent, true),
+      this.text(WIDTH / 2, 405, 'Fill the rows. Watch it bloom.', 20, t.textSoft),
+      this.text(WIDTH / 2, 448, `Best ${this.state.best.toLocaleString()}`, 22, t.text, true),
+    );
+
+    // Main actions.
+    const cont = this.canContinue();
+    items.push(...this.pill(WIDTH / 2, 540, 300, cont ? '▶ New game' : '▶ Play', true, () => this.playFromHome(false), 72, 30));
+    if (cont) {
+      items.push(
+        ...this.pill(WIDTH / 2, 628, 300, `Continue · ${this.state.score.toLocaleString()}`, false, () => this.playFromHome(true), 60, 24),
+      );
+    }
+
+    // Smaller menu buttons.
+    const soundIcon = () => (this.sfx.muted ? '🔇' : '🔊');
+    const menu: { icon: string; label: string; onClick: (icon: Phaser.GameObjects.Text) => void }[] = [
+      { icon: '🏆', label: 'Leaders', onClick: () => this.openLeaderboard() },
+      { icon: '📊', label: 'Stats', onClick: () => this.openStats() },
+      { icon: '🎨', label: 'Themes', onClick: () => this.openThemePicker() },
+      {
+        icon: soundIcon(),
+        label: 'Sound',
+        onClick: (icon) => {
+          this.sfx.toggleMute();
+          this.updateMuteLabel();
+          icon.setText(soundIcon());
+        },
+      },
+      { icon: '❓', label: 'How to', onClick: () => this.openHowTo() },
+    ];
+    const gapX = 92;
+    const rowY = 770;
+    menu.forEach(({ icon, label, onClick }, i) => {
+      const x = WIDTH / 2 + (i - (menu.length - 1) / 2) * gapX;
+      const bg = this.add.graphics();
+      bg.fillStyle(t.button, 1);
+      bg.fillRoundedRect(x - 36, rowY - 36, 72, 72, 20);
+      const iconText = this.text(x, rowY, icon, 30, t.text);
+      const labelText = this.text(x, rowY + 54, label, 15, t.textSoft);
+      const hit = this.add
+        .zone(x, rowY + 8, 84, 100)
+        .setInteractive({ useHandCursor: true })
+        .on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => {
+          e.stopPropagation();
+          this.sfx.unlock();
+          onClick(iconText);
+        });
+      items.push(bg, iconText, labelText, hit);
+    });
+
+    this.home = this.add.container(0, 0, items).setDepth(150);
+    if (animate) {
+      this.home.setAlpha(0);
+      this.tweens.add({ targets: this.home, alpha: 1, duration: 220 });
+    }
+
+    // Gently falling petals (sparks at night, leaves in autumn, snow in winter) in the theme's colours.
+    const spawn = () => {
+      if (!petalLayer.active) return;
+      const x = Phaser.Math.Between(0, WIDTH);
+      const petal = this.add
+        .image(x, -20, 'petal')
+        .setTint(Phaser.Utils.Array.GetRandom([...t.tiles, ...t.shades]) as number)
+        .setAngle(Phaser.Math.Between(0, 360))
+        .setScale(Phaser.Math.FloatBetween(0.7, 1.4))
+        .setAlpha(t.dark ? 0.9 : 0.75);
+      if (t.additivePetals) petal.setBlendMode(Phaser.BlendModes.ADD);
+      petalLayer.add(petal);
+      this.tweens.add({
+        targets: petal,
+        y: HEIGHT + 30,
+        x: x + Phaser.Math.Between(-90, 90),
+        angle: petal.angle + Phaser.Math.Between(-360, 360),
+        duration: Phaser.Math.Between(6000, 10000),
+        ease: 'Sine.easeInOut',
+        onComplete: () => petal.destroy(),
+      });
+    };
+    for (let i = 0; i < 6; i++) this.time.delayedCall(i * 300, spawn);
+    this.homePetals = this.time.addEvent({ delay: 420, loop: true, callback: spawn });
+  }
+
+  private hideHome(animate = true): void {
+    const home = this.home;
+    if (!home) return;
+    this.home = undefined;
+    this.homePetals?.remove();
+    this.homePetals = undefined;
+    if (!animate) {
+      home.destroy();
+      return;
+    }
+    this.tweens.add({ targets: home, alpha: 0, duration: 200, onComplete: () => home.destroy() });
+  }
+
+  /** Play starts a fresh game (an unfinished one still counts in stats); Continue resumes it. */
+  private playFromHome(resume: boolean): void {
+    this.hideHome();
+    if (resume && this.canContinue()) return;
+    if (this.state.moves > 0 || this.state.over) this.restart();
+  }
+
+  private openHowTo(): void {
+    const t = this.theme;
+    const top = 170;
+    const height = 560;
+    const items = this.panel(top, height, () => this.closeModal());
+    items.push(this.text(WIDTH / 2, top + 40, 'How to play', 28, t.text, true), this.closeButton(top));
+    const lines = [
+      '🌱  Drag a piece from the tray onto the board.',
+      '🌸  Fill a whole row or column to make it bloom away.',
+      '✨  Clear lines on back-to-back moves for a combo.',
+      '🔄  Use all three pieces to get three new ones.',
+      '🍂  The game ends when none of your pieces fit.',
+      '↶  One undo per game, even after game over.',
+      '✿  Stuck? Tap Hint to see a good spot.',
+    ];
+    lines.forEach((line, i) => {
+      items.push(
+        this.add
+          .text(PANEL_X + 30, top + 88 + i * 54, line, {
+            fontFamily: FONT,
+            fontSize: '19px',
+            color: css(t.text),
+            wordWrap: { width: PANEL_W - 60 },
+          })
+          .setOrigin(0, 0),
+      );
+    });
+    items.push(...this.pill(WIDTH / 2, top + height - 50, 200, 'Got it', true, () => this.closeModal()));
+    this.openModal(items);
   }
 }

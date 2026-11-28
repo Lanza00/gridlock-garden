@@ -23,6 +23,8 @@ const game = new Phaser.Game({
   },
   render: { antialias: true, roundPixels: false },
   input: { activePointers: 1 },
+  // Lets the game place real HTML elements (the nickname box, the scrolling leaderboard).
+  dom: { createContainer: true },
   scene: [GameScene],
 });
 

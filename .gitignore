@@ -5,3 +5,8 @@ coverage
 .DS_Store
 .vscode/*
 !.vscode/extensions.json
+
+# Local environment (Supabase keys)
+.env
+.env.local
+.env.*.local

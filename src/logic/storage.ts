@@ -2,6 +2,7 @@
 export interface KeyValueStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 }
 
 export const BEST_KEY = 'gridlock-garden:best';

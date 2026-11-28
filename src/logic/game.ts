@@ -28,7 +28,7 @@ export interface Hint {
   lines: number;
 }
 
-interface Snapshot {
+export interface Snapshot {
   board: Board;
   tray: (Piece | null)[];
   score: number;
@@ -39,13 +39,27 @@ interface Snapshot {
 }
 
 /** Per-game numbers that feed the stats screen. */
-interface Counters {
+export interface Counters {
   lines: number;
   bestCombo: number;
   biggestClear: number;
 }
 
 let nextGameId = 1;
+
+/** Plain-data copy of a game in progress. */
+export interface GameState {
+  id: string;
+  board: Board;
+  tray: (Piece | null)[];
+  score: number;
+  streak: number;
+  moves: number;
+  over: boolean;
+  undosLeft: number;
+  counters: Counters;
+  snapshot: Snapshot | null;
+}
 
 export interface PlaceResult {
   /** Board cells the piece now occupies (before any clear). */
@@ -99,7 +113,8 @@ export class Game {
     this.score = 0;
     this.streak = 0;
     this.moves = 0;
-    this.id = `${Date.now().toString(36)}-${nextGameId++}`;
+    // Time + counter + random: unique across players too, since the leaderboard rejects repeated ids.
+    this.id = `${Date.now().toString(36)}-${nextGameId++}-${Math.random().toString(36).slice(2, 8)}`;
     this.counters = { lines: 0, bestCombo: 0, biggestClear: 0 };
     this.undosLeft = UNDOS_PER_GAME;
     this.snapshot = null;
@@ -203,6 +218,41 @@ export class Game {
     this.snapshot = null;
     this.over = !this.hasAnyMove();
     return true;
+  }
+
+  /** Everything needed to rebuild this game later (see logic/save.ts). */
+  toState(): GameState {
+    return {
+      id: this.id,
+      board: cloneBoard(this.board),
+      tray: this.tray.slice(),
+      score: this.score,
+      streak: this.streak,
+      moves: this.moves,
+      over: this.over,
+      undosLeft: this.undosLeft,
+      counters: { ...this.counters },
+      snapshot: this.snapshot
+        ? { ...this.snapshot, board: cloneBoard(this.snapshot.board), tray: this.snapshot.tray.slice(), counters: { ...this.snapshot.counters } }
+        : null,
+    };
+  }
+
+  /** Rebuilds a game from `toState()` output. The best score comes from options, not the save. */
+  static fromState(state: GameState, options: GameOptions = {}): Game {
+    const game = new Game(options);
+    game.id = state.id;
+    game.board = cloneBoard(state.board);
+    game.tray = state.tray.slice();
+    game.score = state.score;
+    game.best = Math.max(game.best, state.score);
+    game.streak = state.streak;
+    game.moves = state.moves;
+    game.undosLeft = state.undosLeft;
+    game.counters = { ...state.counters };
+    game.snapshot = state.snapshot;
+    game.over = !game.hasAnyMove();
+    return game;
   }
 
   /** Totals for this game so far, for the stats screen. */

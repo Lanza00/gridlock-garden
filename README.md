@@ -36,6 +36,8 @@ Updates install automatically the next time you open the game while online.
 - **Undo (once per game):** rewinds the board, pieces and score to before your last move. It also works from the game over screen, so you can rescue a game that just ended.
 - **Hint:** tap ✿ Hint and a good spot for one of your pieces pulses on the board (moves that clear lines come first).
 - **Haptics:** on phones that support it, placing a piece gives a short tap and clearing lines gives a stronger buzz. The ♪ toggle turns off sound and vibration together.
+- **Home screen:** the game opens on a start menu with Play, Continue (your unfinished game is saved automatically, even if you close the tab), and buttons for the leaderboard, stats, themes, sound and how to play. The 🏠 button goes back to it.
+- **Leaderboard (🏆):** at game over, type a nickname and post your score. The Leaders screen shows the top 50 this week and of all time, with your own entry and rank highlighted. It's powered by Supabase. Without a connection the game still works and the leaderboard says it's offline.
 - **Themes (🎨):** Spring Garden, Night Garden, Autumn and Winter. Your first visit follows your device's light/dark setting; after you pick one it's remembered.
 - **Stats (📊):** games played, best and average score, lines cleared, best combo, biggest single clear, pieces placed, and a chart of your last 10 scores. A game you rescue with undo is only counted once. Stats can be reset (with a confirmation).
 
@@ -75,6 +77,8 @@ src/
     game.ts       Game state machine: tray, moves, streaks, refills, undo, hints, game over, best score
     haptics.ts    Vibration patterns for placement, clears and game over
     rng.ts        Injectable / seeded random source for deterministic tests
+    leaderboard.ts  Supabase leaderboard client (plain fetch), nickname rules, ranks
+    save.ts       Auto-save of the unfinished game for Continue (validated on load)
     stats.ts      Lifetime stats: recording games (rescued games replace, not double count), averages, storage
     storage.ts    Safe localStorage wrapper for best score and mute setting
     *.test.ts     Vitest unit tests
@@ -109,8 +113,8 @@ The Vite `base` is set to `./`, so the build works under any repository name.
 
 ## Roadmap
 
-- Wrap as a mobile app with Capacitor
-- Optional themes and a daily seeded challenge
+- Wrap as an Android app with Capacitor
+- A daily seeded challenge
 
 ## License
 
