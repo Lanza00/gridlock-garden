@@ -9,6 +9,10 @@ Built with **TypeScript**, **Phaser 3**, **Vite** and **Vitest**.
 
 **Play it:** _link coming once GitHub Pages is enabled_
 
+## Inspiration
+
+Gridlock Garden is inspired by the block-puzzle genre popularised by **Block Blast**: place pieces on a grid, fill rows and columns, and keep going as long as pieces fit. It is an original fan project built for learning and my portfolio. It is not affiliated with, endorsed by, or connected to the makers of Block Blast. All code, art, sound and the garden theme are original.
+
 ## How to play
 
 - You get three pieces at a time. Drag one onto the board; a ghost preview shows where it will land, and rows/columns it would complete glow.
@@ -84,3 +88,7 @@ The Vite `base` is set to `./`, so the build works under any repository name.
 ## License
 
 MIT
+
+---
+
+_Gridlock Garden is an independent fan project inspired by Block Blast and is not affiliated with or endorsed by its creators._
