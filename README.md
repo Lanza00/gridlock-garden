@@ -1,0 +1,86 @@
+# Gridlock Garden
+
+A cosy block-placement puzzle game. Drag pastel garden tiles onto an 8×8 bed, fill whole rows or columns, and watch them bloom away in a burst of petals.
+
+Built with **TypeScript**, **Phaser 3**, **Vite** and **Vitest**.
+
+<!-- TODO: add a screenshot or GIF, e.g. save it as docs/screenshot.png and uncomment the line below -->
+<!-- ![Gridlock Garden screenshot](docs/screenshot.png) -->
+
+**Play it:** _link coming once GitHub Pages is enabled_
+
+## How to play
+
+- You get three pieces at a time. Drag one onto the board; a ghost preview shows where it will land, and rows/columns it would complete glow.
+- A piece only drops if every cell fits. Otherwise it springs back to the tray.
+- Fill a full row or column to clear it. Rows and columns clear at the same time, so crossing lines are worth a lot.
+- When all three pieces are used you get a new set. The game ends when none of your remaining pieces fit.
+
+### Scoring
+
+| Action | Points |
+| --- | --- |
+| Placing a piece | 1 per cell |
+| Clearing lines in one move | 1 → 10, 2 → 30, 3 → 60, 4 → 100 … |
+| Combo (consecutive moves that clear) | line points × 1, 1.5, 2, 2.5 … |
+| Clearing the whole board | +100 |
+
+Your best score is saved in the browser (`localStorage`). Sound effects are synthesized with the Web Audio API, so there are no audio files; the ♪ button mutes them.
+
+## Running locally
+
+Requires Node.js 20 or newer.
+
+```bash
+npm install
+npm run dev        # start the dev server, then open the printed URL
+npm test           # run the unit tests once
+npm run test:watch # re-run tests on change
+npm run build      # type-check and build to dist/
+npm run preview    # serve the production build
+```
+
+## Project structure
+
+```
+src/
+  logic/          Pure game rules, no Phaser imports (fully unit tested)
+    board.ts      Placement checks, line detection, simultaneous row/column clears
+    pieces.ts     Shape catalogue generated from base shapes via rotation/mirroring, weighted dealing
+    scoring.ts    Line bonus, combo multiplier, board-clear bonus
+    game.ts       Game state machine: tray, moves, streaks, refills, game over, best score
+    rng.ts        Injectable / seeded random source for deterministic tests
+    storage.ts    Safe localStorage wrapper for best score and mute setting
+    *.test.ts     Vitest unit tests
+  scenes/
+    GameScene.ts  Phaser rendering, drag and drop, ghost preview, animations, game over screen
+  audio.ts        Synthesized sound effects
+  theme.ts        Layout constants and the pastel palette
+  main.ts         Phaser bootstrap with responsive FIT scaling
+```
+
+### Design notes
+
+- **Logic is separate from rendering.** `Game.place()` returns a `PlaceResult` describing everything that happened (cells placed, lines cleared, points, streak, refill, game over). The scene only animates that result, which keeps the rules easy to test without a browser.
+- **Deterministic tests.** Randomness is injected, so tests use a seeded PRNG, including a test that plays a full game to completion.
+- **No art assets.** Tiles, petals and the board are drawn with Phaser graphics and turned into textures at startup.
+- **Touch and mouse.** On touch screens the dragged piece floats above your finger so you can see where it lands. The canvas scales to fit any screen size.
+
+## Deploying to GitHub Pages
+
+The workflow in `.github/workflows/deploy.yml` runs the tests, builds the game and deploys `dist/` to GitHub Pages on every push to `main`.
+
+1. Create a GitHub repository and push this project to the `main` branch.
+2. In the repository, open **Settings → Pages** and set **Source** to **GitHub Actions**.
+3. Push again (or run the workflow manually from the Actions tab). The game will be live at `https://<your-username>.github.io/<repo-name>/`.
+
+The Vite `base` is set to `./`, so the build works under any repository name.
+
+## Roadmap
+
+- Wrap as a mobile app with Capacitor
+- Optional themes and a daily seeded challenge
+
+## License
+
+MIT
