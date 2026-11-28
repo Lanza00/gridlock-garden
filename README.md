@@ -1,13 +1,17 @@
 # Gridlock Garden
 
+<p align="center">
+  <a href="https://lanza00.github.io/gridlock-garden/">
+    <img alt="Play Gridlock Garden" src="https://img.shields.io/badge/%E2%96%B6%20PLAY-GRIDLOCK%20GARDEN-fbf6ec?style=for-the-badge&labelColor=5f9a66">
+  </a>
+</p>
+
 A cosy block-placement puzzle game. Drag pastel garden tiles onto an 8×8 bed, fill whole rows or columns, and watch them bloom away in a burst of petals.
 
 Built with **TypeScript**, **Phaser 3**, **Vite** and **Vitest**.
 
 <!-- TODO: add a screenshot or GIF, e.g. save it as docs/screenshot.png and uncomment the line below -->
 <!-- ![Gridlock Garden screenshot](docs/screenshot.png) -->
-
-**Play it:** _link coming once GitHub Pages is enabled_
 
 ## Inspiration
 
@@ -80,7 +84,7 @@ The workflow in `.github/workflows/deploy.yml` runs the tests, builds the game a
 
 1. Create a GitHub repository and push this project to the `main` branch.
 2. In the repository, open **Settings → Pages** and set **Source** to **GitHub Actions**.
-3. Push again (or run the workflow manually from the Actions tab). The game will be live at `https://<your-username>.github.io/<repo-name>/`.
+3. Push again (or run the workflow manually from the Actions tab). The game goes live at `https://<your-username>.github.io/<repo-name>/` (this one is at https://lanza00.github.io/gridlock-garden/).
 
 The Vite `base` is set to `./`, so the build works under any repository name.
 
