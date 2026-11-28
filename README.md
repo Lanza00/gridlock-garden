@@ -26,6 +26,8 @@ Gridlock Garden is inspired by the block-puzzle genre popularised by **Block Bla
 - **Undo (once per game):** rewinds the board, pieces and score to before your last move. It also works from the game over screen, so you can rescue a game that just ended.
 - **Hint:** tap ✿ Hint and a good spot for one of your pieces pulses on the board (moves that clear lines come first).
 - **Haptics:** on phones that support it, placing a piece gives a short tap and clearing lines gives a stronger buzz. The ♪ toggle turns off sound and vibration together.
+- **Themes (🎨):** Spring Garden, Night Garden, Autumn and Winter. Your first visit follows your device's light/dark setting; after you pick one it's remembered.
+- **Stats (📊):** games played, best and average score, lines cleared, best combo, biggest single clear, pieces placed, and a chart of your last 10 scores. A game you rescue with undo is only counted once. Stats can be reset (with a confirmation).
 
 ### Scoring
 
@@ -62,12 +64,14 @@ src/
     game.ts       Game state machine: tray, moves, streaks, refills, undo, hints, game over, best score
     haptics.ts    Vibration patterns for placement, clears and game over
     rng.ts        Injectable / seeded random source for deterministic tests
+    stats.ts      Lifetime stats: recording games (rescued games replace, not double count), averages, storage
     storage.ts    Safe localStorage wrapper for best score and mute setting
     *.test.ts     Vitest unit tests
   scenes/
-    GameScene.ts  Phaser rendering, drag and drop, ghost preview, animations, game over screen
-  audio.ts        Synthesized sound effects
-  theme.ts        Layout constants and the pastel palette
+    GameScene.ts  Phaser rendering, drag and drop, ghost preview, animations, dialogs (game over, themes, stats)
+  audio.ts        Synthesized sound effects and vibration
+  themes.ts       All colours: the four theme palettes and how the starting theme is chosen
+  layout.ts       Board and screen sizes
   main.ts         Phaser bootstrap with responsive FIT scaling
 ```
 
@@ -75,7 +79,7 @@ src/
 
 - **Logic is separate from rendering.** `Game.place()` returns a `PlaceResult` describing everything that happened (cells placed, lines cleared, points, streak, refill, game over). The scene only animates that result, which keeps the rules easy to test without a browser.
 - **Deterministic tests.** Randomness is injected, so tests use a seeded PRNG, including a test that plays a full game to completion.
-- **No art assets.** Tiles, petals and the board are drawn with Phaser graphics and turned into textures at startup.
+- **No art assets.** Tiles, petals and the board are drawn with Phaser graphics and turned into textures at startup, once per theme. Switching theme rebuilds the scene in the new colours while keeping the game in progress.
 - **Touch and mouse.** On touch screens the dragged piece floats above your finger so you can see where it lands. The canvas scales to fit any screen size.
 
 ## Deploying to GitHub Pages

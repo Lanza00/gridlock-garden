@@ -1,11 +1,13 @@
 import Phaser from 'phaser';
 import { Sfx } from '../audio';
+import { BOARD_PAD, CELL, FONT, GAP, HEIGHT, WIDTH } from '../layout';
 import { BOARD_SIZE } from '../logic/board';
 import { Game, TRAY_SIZE, type PlaceResult } from '../logic/game';
 import { clearPattern, gameOverPattern, placePattern } from '../logic/haptics';
 import type { Cell, Piece } from '../logic/pieces';
+import { averageScore, emptyStats, loadStats, recordGame, saveStats, type Stats } from '../logic/stats';
 import { loadBest, safeLocalStorage, saveBest } from '../logic/storage';
-import { BOARD_PAD, CELL, COLORS, CSS, FONT, GAP, HEIGHT, TILE_COLORS, TILE_SHADES, WIDTH } from '../theme';
+import { css, loadTheme, saveTheme, THEMES, type Theme, type ThemeId } from '../themes';
 
 const STEP = CELL + GAP;
 const BOARD_PX = BOARD_SIZE * STEP - GAP + BOARD_PAD * 2;
@@ -19,6 +21,8 @@ const TRAY_SCALE = 0.5;
 /** How far above the pointer a dragged piece floats, so a finger does not hide it. */
 const LIFT_TOUCH = 90;
 const LIFT_MOUSE = 24;
+const PANEL_X = 50;
+const PANEL_W = WIDTH - PANEL_X * 2;
 
 interface Drag {
   index: number;
@@ -29,10 +33,17 @@ interface Drag {
   valid: boolean;
 }
 
+/** Data passed to scene.restart so a theme change keeps the game in progress. */
+interface SceneData {
+  game?: Game;
+}
+
 /** Renders the pure `Game` state and turns pointer input into moves. */
 export class GameScene extends Phaser.Scene {
   private state!: Game;
   private sfx!: Sfx;
+  private theme!: Theme;
+  private stats!: Stats;
   private readonly store = safeLocalStorage();
 
   private tiles: (Phaser.GameObjects.Image | null)[][] = [];
@@ -49,32 +60,47 @@ export class GameScene extends Phaser.Scene {
   private hintTimer?: Phaser.Time.TimerEvent;
   private displayedScore = 0;
   private scoreTween?: Phaser.Tweens.Tween;
+  /** Game over screen. */
   private overlay?: Phaser.GameObjects.Container;
+  /** Theme picker or stats dialog. */
+  private modal?: Phaser.GameObjects.Container;
 
   constructor() {
     super('game');
   }
 
-  create(): void {
-    this.state = new Game({ best: loadBest(this.store) });
+  create(data: SceneData = {}): void {
+    this.theme = loadTheme(this.store);
+    this.stats = loadStats(this.store);
+    this.state = data.game ?? new Game({ best: loadBest(this.store) });
     this.sfx = new Sfx(this.store);
-    this.displayedScore = 0;
+    this.drag = null;
+    this.overlay = undefined;
+    this.modal = undefined;
+    this.trayPieces = [];
+
+    this.cameras.main.setBackgroundColor(this.theme.background);
+    document.body.style.background = css(this.theme.background);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', css(this.theme.background));
 
     this.makeTextures();
     this.drawBoard();
     this.createHud();
 
-    this.tiles = Array.from({ length: BOARD_SIZE }, () => new Array(BOARD_SIZE).fill(null));
     this.lineHighlight = this.add.graphics().setDepth(5);
     this.ghosts = Array.from({ length: 9 }, () =>
-      this.add.image(0, 0, 'tile-0').setAlpha(0.45).setVisible(false).setDepth(4),
+      this.add.image(0, 0, this.tileKey(0)).setAlpha(0.45).setVisible(false).setDepth(4),
     );
-
     this.hintImages = Array.from({ length: 9 }, () =>
-      this.add.image(0, 0, 'tile-0').setVisible(false).setDepth(4),
+      this.add.image(0, 0, this.tileKey(0)).setVisible(false).setDepth(4),
     );
 
-    this.buildTray(true);
+    // A theme switch restarts the scene with the same game, so redraw whatever is on the board.
+    this.tiles = Array.from({ length: BOARD_SIZE }, () => new Array(BOARD_SIZE).fill(null));
+    this.syncBoardTiles();
+    this.displayedScore = this.state.score;
+    this.scoreText.setText(String(this.state.score));
+    this.buildTray(!data.game);
     this.updateUndoButton();
 
     this.input.on('pointerdown', this.onPointerDown, this);
@@ -85,81 +111,125 @@ export class GameScene extends Phaser.Scene {
 
   // ---------------------------------------------------------------- textures
 
+  private tileKey(color: number): string {
+    return `${this.theme.id}-tile-${color}`;
+  }
+
   private makeTextures(): void {
-    if (this.textures.exists('tile-0')) return;
+    const t = this.theme;
     const g = this.make.graphics({ x: 0, y: 0 }, false);
     const r = 10;
 
-    TILE_COLORS.forEach((color, i) => {
+    if (!this.textures.exists(this.tileKey(0))) {
+      t.tiles.forEach((color, i) => {
+        g.clear();
+        g.fillStyle(t.shades[i], 1);
+        g.fillRoundedRect(0, 0, CELL, CELL, r);
+        g.fillStyle(color, 1);
+        g.fillRoundedRect(0, 0, CELL, CELL - 5, r);
+        if (t.glow) {
+          g.lineStyle(2, 0xffffff, 0.55);
+          g.strokeRoundedRect(2, 2, CELL - 4, CELL - 8, r - 2);
+        }
+        g.fillStyle(0xffffff, t.shine);
+        g.fillRoundedRect(6, 5, CELL - 22, 7, 4);
+        this.drawMotif(g, CELL / 2, CELL / 2 + 1, t.shades[i]);
+        g.generateTexture(this.tileKey(i), CELL, CELL);
+      });
+
       g.clear();
-      g.fillStyle(TILE_SHADES[i], 1);
+      g.fillStyle(t.slotShade, 1);
       g.fillRoundedRect(0, 0, CELL, CELL, r);
-      g.fillStyle(color, 1);
-      g.fillRoundedRect(0, 0, CELL, CELL - 5, r);
-      g.fillStyle(0xffffff, 0.35);
-      g.fillRoundedRect(6, 5, CELL - 22, 7, 4);
-      // A little four-petal flower stamped on every tile.
-      const cx = CELL / 2;
-      const cy = CELL / 2 + 1;
-      g.fillStyle(0xffffff, 0.55);
-      for (const [dx, dy] of [[0, -6], [6, 0], [0, 6], [-6, 0]]) g.fillCircle(cx + dx, cy + dy, 4.5);
-      g.fillStyle(TILE_SHADES[i], 1);
-      g.fillCircle(cx, cy, 3.5);
-      g.generateTexture(`tile-${i}`, CELL, CELL);
-    });
+      g.fillStyle(t.slot, 1);
+      g.fillRoundedRect(0, 2, CELL, CELL - 2, r);
+      g.generateTexture(`${t.id}-slot`, CELL, CELL);
+    }
 
-    g.clear();
-    g.fillStyle(COLORS.slotShade, 1);
-    g.fillRoundedRect(0, 0, CELL, CELL, r);
-    g.fillStyle(COLORS.slot, 1);
-    g.fillRoundedRect(0, 2, CELL, CELL - 2, r);
-    g.generateTexture('slot', CELL, CELL);
-
-    g.clear();
-    g.fillStyle(0xffffff, 1);
-    g.fillEllipse(8, 5, 16, 10);
-    g.generateTexture('petal', 16, 10);
-
+    if (!this.textures.exists('petal')) {
+      g.clear();
+      g.fillStyle(0xffffff, 1);
+      g.fillEllipse(8, 5, 16, 10);
+      g.generateTexture('petal', 16, 10);
+    }
     g.destroy();
   }
 
+  /** The small stamp in the middle of each tile: a flower, sparkle, leaf or snowflake. */
+  private drawMotif(g: Phaser.GameObjects.Graphics, cx: number, cy: number, shade: number): void {
+    const a = Math.min(1, this.theme.shine + 0.2);
+    switch (this.theme.motif) {
+      case 'flower':
+        g.fillStyle(0xffffff, a);
+        for (const [dx, dy] of [[0, -6], [6, 0], [0, 6], [-6, 0]]) g.fillCircle(cx + dx, cy + dy, 4.5);
+        g.fillStyle(shade, 1);
+        g.fillCircle(cx, cy, 3.5);
+        break;
+      case 'sparkle':
+        g.fillStyle(0xffffff, 0.85);
+        g.fillTriangle(cx, cy - 10, cx - 3, cy, cx + 3, cy);
+        g.fillTriangle(cx, cy + 10, cx - 3, cy, cx + 3, cy);
+        g.fillTriangle(cx - 10, cy, cx, cy - 3, cx, cy + 3);
+        g.fillTriangle(cx + 10, cy, cx, cy - 3, cx, cy + 3);
+        break;
+      case 'leaf':
+        g.fillStyle(0xffffff, a);
+        g.fillEllipse(cx, cy, 10, 18);
+        g.lineStyle(2, shade, 1);
+        g.lineBetween(cx, cy - 7, cx, cy + 9);
+        break;
+      case 'snowflake':
+        g.lineStyle(2.5, shade, 0.9);
+        for (let i = 0; i < 3; i++) {
+          const ang = (i * Math.PI) / 3 + Math.PI / 2;
+          const dx = Math.cos(ang) * 9;
+          const dy = Math.sin(ang) * 9;
+          g.lineBetween(cx - dx, cy - dy, cx + dx, cy + dy);
+        }
+        g.fillStyle(shade, 1);
+        g.fillCircle(cx, cy, 2.5);
+        break;
+    }
+  }
+
   private drawBoard(): void {
+    const t = this.theme;
     const g = this.add.graphics();
-    g.fillStyle(0x000000, 0.06);
+    g.fillStyle(0x000000, t.dark ? 0.25 : 0.06);
     g.fillRoundedRect(BOARD_X, BOARD_Y + 6, BOARD_PX, BOARD_PX, 22);
-    g.fillStyle(COLORS.board, 1);
+    g.fillStyle(t.board, 1);
     g.fillRoundedRect(BOARD_X, BOARD_Y, BOARD_PX, BOARD_PX, 22);
     for (let r = 0; r < BOARD_SIZE; r++) {
       for (let c = 0; c < BOARD_SIZE; c++) {
         const { x, y } = this.cellCenter(r, c);
-        this.add.image(x, y, 'slot');
+        this.add.image(x, y, `${t.id}-slot`);
       }
     }
     // Soft tray backdrop.
-    g.fillStyle(0xffffff, 0.45);
+    g.fillStyle(t.tray, t.trayAlpha);
     g.fillRoundedRect(BOARD_X, TRAY_Y - 95, BOARD_PX, 190, 22);
   }
 
   // --------------------------------------------------------------------- HUD
 
   private createHud(): void {
+    const t = this.theme;
     this.add
-      .text(WIDTH / 2, 44, 'Gridlock Garden', { fontFamily: FONT, fontSize: '26px', color: CSS.accent, fontStyle: 'bold' })
+      .text(WIDTH / 2, 44, 'Gridlock Garden', { fontFamily: FONT, fontSize: '26px', color: css(t.accent), fontStyle: 'bold' })
       .setOrigin(0.5);
 
     this.scoreText = this.add
-      .text(WIDTH / 2, 118, '0', { fontFamily: FONT, fontSize: '64px', color: CSS.text, fontStyle: 'bold' })
+      .text(WIDTH / 2, 118, '0', { fontFamily: FONT, fontSize: '64px', color: css(t.text), fontStyle: 'bold' })
       .setOrigin(0.5);
 
     this.bestText = this.add
-      .text(WIDTH / 2, 166, '', { fontFamily: FONT, fontSize: '20px', color: CSS.textSoft })
+      .text(WIDTH / 2, 166, '', { fontFamily: FONT, fontSize: '20px', color: css(t.textSoft) })
       .setOrigin(0.5);
     this.updateBest();
 
-    const restart = this.makeButton(48, 44, '↻', () => this.restart());
-    restart.setFontSize(30);
-
-    this.muteText = this.makeButton(WIDTH - 48, 44, '', () => {
+    this.makeButton(44, 44, '↻', () => this.restart()).setFontSize(28);
+    this.makeButton(106, 44, '📊', () => this.openStats());
+    this.makeButton(WIDTH - 118, 44, '🎨', () => this.openThemePicker());
+    this.muteText = this.makeButton(WIDTH - 46, 44, '', () => {
       this.sfx.toggleMute();
       this.updateMuteLabel();
     });
@@ -180,8 +250,8 @@ export class GameScene extends Phaser.Scene {
       .text(x, y, label, {
         fontFamily: FONT,
         fontSize: '22px',
-        color: CSS.text,
-        backgroundColor: '#efe4cd',
+        color: css(this.theme.text),
+        backgroundColor: css(this.theme.button),
         padding: { x: 12, y: 6 },
       })
       .setOrigin(0.5)
@@ -242,7 +312,7 @@ export class GameScene extends Phaser.Scene {
       if (!piece) return null;
       const container = this.add.container(0, 0).setDepth(10);
       for (const [r, c] of piece.shape.cells) {
-        container.add(this.add.image(c * STEP + CELL / 2, r * STEP + CELL / 2, `tile-${piece.color}`));
+        container.add(this.add.image(c * STEP + CELL / 2, r * STEP + CELL / 2, this.tileKey(piece.color)));
       }
       const home = this.trayHome(i, piece);
       container.setPosition(home.x, home.y).setScale(TRAY_SCALE);
@@ -264,7 +334,7 @@ export class GameScene extends Phaser.Scene {
 
   private onPointerDown(pointer: Phaser.Input.Pointer): void {
     this.sfx.unlock();
-    if (this.drag || this.overlay || this.state.over) return;
+    if (this.drag || this.overlay || this.modal || this.state.over) return;
     if (pointer.y < TRAY_Y - 110 || pointer.y > TRAY_Y + 110) return;
     const index = Phaser.Math.Clamp(Math.floor((pointer.x - BOARD_X) / SLOT_W), 0, TRAY_SIZE - 1);
     const container = this.trayPieces[index];
@@ -346,12 +416,12 @@ export class GameScene extends Phaser.Scene {
     if (!drag.valid) return;
     piece.shape.cells.forEach(([dr, dc], i) => {
       const { x, y } = this.cellCenter(drag.row + dr, drag.col + dc);
-      this.ghosts[i].setTexture(`tile-${piece.color}`).setPosition(x, y).setVisible(true);
+      this.ghosts[i].setTexture(this.tileKey(piece.color)).setPosition(x, y).setVisible(true);
     });
     // Glow the rows/columns this drop would complete.
     const lines = this.state.previewLines(drag.index, drag.row, drag.col);
     const g = this.lineHighlight;
-    g.fillStyle(0xffffff, 0.45);
+    g.fillStyle(this.theme.lineGlow, this.theme.lineGlowAlpha);
     const span = BOARD_SIZE * STEP - GAP;
     for (const r of lines.rows) g.fillRoundedRect(GRID_X - 3, GRID_Y + r * STEP - 3, span + 6, CELL + 6, 12);
     for (const c of lines.cols) g.fillRoundedRect(GRID_X + c * STEP - 3, GRID_Y - 3, CELL + 6, span + 6, 12);
@@ -365,12 +435,13 @@ export class GameScene extends Phaser.Scene {
   // ------------------------------------------------------------------ moves
 
   private applyResult(result: PlaceResult, piece: Piece): void {
+    const accent = css(this.theme.accent);
     this.sfx.place();
     this.hideHint();
 
     for (const [r, c] of result.placedCells) {
       const { x, y } = this.cellCenter(r, c);
-      const img = this.add.image(x, y, `tile-${piece.color}`).setDepth(2).setData('color', piece.color);
+      const img = this.add.image(x, y, this.tileKey(piece.color)).setDepth(2).setData('color', piece.color);
       img.setScale(0.75);
       this.tweens.add({ targets: img, scale: 1, duration: 160, ease: 'Back.easeOut' });
       this.tiles[r][c] = img;
@@ -386,14 +457,14 @@ export class GameScene extends Phaser.Scene {
       this.cameras.main.shake(120, 0.002 * Math.min(lineCount, 4));
     }
 
-    this.popup(`+${result.score.total}`, center.x, center.y - 10, lineCount > 0 ? 40 : 28, CSS.text);
+    this.popup(`+${result.score.total}`, center.x, center.y - 10, lineCount > 0 ? 40 : 28, css(this.theme.text));
     if (result.streak >= 2) {
-      this.popup(`Combo x${result.streak}!`, WIDTH / 2, BOARD_Y + BOARD_PX / 2 - 30, 44, CSS.accent, 150);
+      this.popup(`Combo x${result.streak}!`, WIDTH / 2, BOARD_Y + BOARD_PX / 2 - 30, 44, accent, 150);
     } else if (lineCount >= 2) {
-      this.popup(lineCount >= 3 ? 'Full bloom!' : 'Double bloom!', WIDTH / 2, BOARD_Y + BOARD_PX / 2 - 30, 40, CSS.accent, 150);
+      this.popup(lineCount >= 3 ? 'Full bloom!' : 'Double bloom!', WIDTH / 2, BOARD_Y + BOARD_PX / 2 - 30, 40, accent, 150);
     }
     if (result.boardCleared) {
-      this.popup('Garden cleared! +100', WIDTH / 2, BOARD_Y + BOARD_PX / 2 + 30, 32, CSS.accent, 300);
+      this.popup('Garden cleared! +100', WIDTH / 2, BOARD_Y + BOARD_PX / 2 + 30, 32, accent, 300);
     }
 
     this.animateScore();
@@ -406,7 +477,16 @@ export class GameScene extends Phaser.Scene {
     else this.refreshTrayFit();
     this.updateUndoButton();
 
-    if (result.gameOver) this.time.delayedCall(lineCount > 0 ? 900 : 600, () => this.showGameOver());
+    if (result.gameOver) {
+      this.recordCurrentGame();
+      this.time.delayedCall(lineCount > 0 ? 900 : 600, () => this.showGameOver());
+    }
+  }
+
+  /** Saves the current game to the lifetime stats. Re-recording the same game replaces its entry. */
+  private recordCurrentGame(): void {
+    this.stats = recordGame(this.stats, this.state.summary());
+    saveStats(this.store, this.stats);
   }
 
   private centerOf(cells: Cell[]): { x: number; y: number } {
@@ -442,15 +522,17 @@ export class GameScene extends Phaser.Scene {
   }
 
   private petalBurst(x: number, y: number, color: number): void {
+    const t = this.theme;
     for (let i = 0; i < 5; i++) {
       const angle = Phaser.Math.FloatBetween(0, Math.PI * 2);
       const dist = Phaser.Math.Between(30, 70);
       const petal = this.add
         .image(x, y, 'petal')
-        .setTint(i % 2 ? TILE_COLORS[color] : TILE_SHADES[color])
+        .setTint(i % 2 ? t.tiles[color] : t.shades[color])
         .setDepth(15)
         .setAngle(Phaser.Math.Between(0, 360))
         .setScale(Phaser.Math.FloatBetween(0.6, 1.1));
+      if (t.additivePetals) petal.setBlendMode(Phaser.BlendModes.ADD);
       this.tweens.add({
         targets: petal,
         x: x + Math.cos(angle) * dist,
@@ -471,7 +553,7 @@ export class GameScene extends Phaser.Scene {
         fontSize: `${size}px`,
         color,
         fontStyle: 'bold',
-        stroke: '#fbf6ec',
+        stroke: css(this.theme.background),
         strokeThickness: 6,
       })
       .setOrigin(0.5)
@@ -488,63 +570,237 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  // ---------------------------------------------------------------- dialogs
+
+  /** Draws a dimmed backdrop and a rounded panel; returns their objects to put in a container. */
+  private panel(top: number, height: number, onBackdrop?: () => void): Phaser.GameObjects.GameObject[] {
+    const t = this.theme;
+    const dim = this.add.rectangle(0, 0, WIDTH, HEIGHT, t.dim, t.dimAlpha).setOrigin(0).setInteractive();
+    if (onBackdrop) dim.on('pointerdown', onBackdrop);
+    const g = this.add.graphics();
+    g.fillStyle(0x000000, t.dark ? 0.3 : 0.08);
+    g.fillRoundedRect(PANEL_X, top + 6, PANEL_W, height, 28);
+    g.fillStyle(t.panel, 1);
+    g.fillRoundedRect(PANEL_X, top, PANEL_W, height, 28);
+    // Swallow taps on the panel so they don't close it.
+    const block = this.add.zone(PANEL_X, top, PANEL_W, height).setOrigin(0).setInteractive();
+    return [dim, g, block];
+  }
+
+  private text(x: number, y: number, value: string, size: number, color: number, bold = false): Phaser.GameObjects.Text {
+    return this.add
+      .text(x, y, value, { fontFamily: FONT, fontSize: `${size}px`, color: css(color), fontStyle: bold ? 'bold' : 'normal' })
+      .setOrigin(0.5);
+  }
+
+  /** A pill-shaped button. `filled` uses the accent colour, otherwise the soft button colour. */
+  private pill(x: number, y: number, w: number, label: string, filled: boolean, onClick: () => void): Phaser.GameObjects.GameObject[] {
+    const t = this.theme;
+    const h = 54;
+    const bg = this.add.graphics();
+    bg.fillStyle(filled ? t.accent : t.button, 1);
+    bg.fillRoundedRect(x - w / 2, y - h / 2, w, h, h / 2);
+    const label_ = this.text(x, y, label, 22, filled ? t.onAccent : t.text, true);
+    const hit = this.add
+      .zone(x, y, w, h)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => {
+        e.stopPropagation();
+        onClick();
+      });
+    return [bg, label_, hit];
+  }
+
+  private openModal(items: Phaser.GameObjects.GameObject[]): void {
+    this.closeModal();
+    this.hideHint();
+    this.modal = this.add.container(0, 0, items).setDepth(200).setAlpha(0);
+    this.tweens.add({ targets: this.modal, alpha: 1, duration: 160 });
+  }
+
+  private closeModal(): void {
+    this.modal?.destroy();
+    this.modal = undefined;
+  }
+
+  private closeButton(top: number): Phaser.GameObjects.Text {
+    return this.text(PANEL_X + PANEL_W - 34, top + 34, '✕', 26, this.theme.textSoft)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerdown', () => this.closeModal());
+  }
+
+  // ------------------------------------------------------------ theme picker
+
+  private openThemePicker(): void {
+    if (this.drag || this.overlay) return;
+    const t = this.theme;
+    const top = 170;
+    const rowH = 104;
+    const height = 110 + THEMES.length * rowH;
+    const items = this.panel(top, height, () => this.closeModal());
+    items.push(this.text(WIDTH / 2, top + 40, 'Choose a theme', 28, t.text, true), this.closeButton(top));
+
+    THEMES.forEach((theme, i) => {
+      const y = top + 90 + i * rowH;
+      const x = PANEL_X + 24;
+      const w = PANEL_W - 48;
+      const selected = theme.id === t.id;
+      const card = this.add.graphics();
+      card.fillStyle(theme.background, 1);
+      card.fillRoundedRect(x, y, w, rowH - 14, 18);
+      card.lineStyle(selected ? 4 : 2, selected ? t.accent : t.slotShade, 1);
+      card.strokeRoundedRect(x, y, w, rowH - 14, 18);
+      const name = this.add
+        .text(x + 20, y + 24, theme.name + (selected ? '  ✓' : ''), {
+          fontFamily: FONT,
+          fontSize: '22px',
+          color: css(theme.text),
+          fontStyle: 'bold',
+        })
+        .setOrigin(0, 0.5);
+      const swatches = this.add.graphics();
+      theme.tiles.forEach((c, k) => {
+        const sx = x + 20 + k * 40;
+        swatches.fillStyle(theme.shades[k], 1);
+        swatches.fillRoundedRect(sx, y + 46, 32, 30, 7);
+        swatches.fillStyle(c, 1);
+        swatches.fillRoundedRect(sx, y + 46, 32, 27, 7);
+      });
+      swatches.fillStyle(theme.board, 1);
+      swatches.fillRoundedRect(x + w - 74, y + 24, 54, 44, 10);
+      swatches.fillStyle(theme.accent, 1);
+      swatches.fillCircle(x + w - 47, y + 46, 9);
+      const hit = this.add
+        .zone(x, y, w, rowH - 14)
+        .setOrigin(0)
+        .setInteractive({ useHandCursor: true })
+        .on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => {
+          e.stopPropagation();
+          this.applyTheme(theme.id);
+        });
+      items.push(card, name, swatches, hit);
+    });
+    this.openModal(items);
+  }
+
+  private applyTheme(id: ThemeId): void {
+    saveTheme(this.store, id);
+    if (id === this.theme.id) {
+      this.closeModal();
+      return;
+    }
+    // Rebuild every visual in the new colours while keeping the game in progress.
+    this.scene.restart({ game: this.state } satisfies SceneData);
+  }
+
+  // ------------------------------------------------------------------- stats
+
+  private openStats(confirmReset = false): void {
+    if (this.drag) return;
+    const t = this.theme;
+    const s = this.stats;
+    const top = 120;
+    const height = 720;
+    const items = this.panel(top, height, () => this.closeModal());
+    items.push(this.text(WIDTH / 2, top + 40, 'Your garden stats', 28, t.text, true), this.closeButton(top));
+
+    const rows: [string, number][] = [
+      ['Games played', s.gamesPlayed],
+      ['Best score', Math.max(s.bestScore, this.state.best)],
+      ['Average score', averageScore(s)],
+      ['Lines cleared', s.totalLines],
+      ['Best combo', s.bestCombo],
+      ['Biggest single clear', s.biggestClear],
+      ['Pieces placed', s.totalPieces],
+    ];
+    const left = PANEL_X + 34;
+    const right = PANEL_X + PANEL_W - 34;
+    rows.forEach(([label, value], i) => {
+      const y = top + 100 + i * 38;
+      items.push(
+        this.add.text(left, y, label, { fontFamily: FONT, fontSize: '21px', color: css(t.textSoft) }).setOrigin(0, 0.5),
+        this.add
+          .text(right, y, value.toLocaleString(), { fontFamily: FONT, fontSize: '22px', color: css(t.text), fontStyle: 'bold' })
+          .setOrigin(1, 0.5),
+      );
+    });
+
+    // Last 10 scores as a small bar chart, oldest on the left.
+    const chartTop = top + 400;
+    const chartH = 120;
+    items.push(
+      this.add
+        .text(left, chartTop, 'Last 10 games', { fontFamily: FONT, fontSize: '19px', color: css(t.textSoft), fontStyle: 'bold' })
+        .setOrigin(0, 0.5),
+    );
+    const chart = this.add.graphics();
+    const base = chartTop + 30 + chartH;
+    const chartW = right - left;
+    const slot = chartW / 10;
+    const max = Math.max(1, ...s.recent);
+    chart.fillStyle(t.slotShade, 1);
+    chart.fillRect(left, base, chartW, 2);
+    s.recent.forEach((score, i) => {
+      const h = Math.max(4, (score / max) * chartH);
+      const isLast = i === s.recent.length - 1;
+      chart.fillStyle(isLast ? t.accent : t.shades[i % t.shades.length], 1);
+      chart.fillRoundedRect(left + i * slot + 5, base - h, slot - 10, h, { tl: 6, tr: 6, bl: 0, br: 0 });
+      items.push(this.text(left + i * slot + slot / 2, base - h - 12, String(score), 13, t.textSoft));
+    });
+    items.push(chart);
+    if (s.recent.length === 0) {
+      items.push(this.text(WIDTH / 2, base - chartH / 2, 'Finish a game to see it here', 18, t.textSoft));
+    }
+
+    // Reset, with a confirmation step.
+    const btnY = top + height - 56;
+    if (confirmReset) {
+      items.push(
+        this.text(WIDTH / 2, btnY - 52, 'Reset all stats? This cannot be undone.', 19, t.text, true),
+        ...this.pill(WIDTH / 2 - 95, btnY, 170, 'Yes, reset', true, () => this.resetStats()),
+        ...this.pill(WIDTH / 2 + 95, btnY, 170, 'Cancel', false, () => this.openStats(false)),
+      );
+    } else {
+      items.push(...this.pill(WIDTH / 2, btnY, 200, 'Reset stats', false, () => this.openStats(true)));
+    }
+    this.openModal(items);
+  }
+
+  private resetStats(): void {
+    this.stats = emptyStats();
+    saveStats(this.store, this.stats);
+    this.state.best = 0;
+    saveBest(this.store, 0);
+    this.updateBest();
+    this.openStats(false);
+  }
+
   // -------------------------------------------------------------- game over
 
   private showGameOver(): void {
     if (this.overlay) return;
+    this.closeModal();
     this.sfx.gameOver();
     this.sfx.vibrate(gameOverPattern());
+    const t = this.theme;
     const canRescue = this.state.canUndo();
     const panelH = canRescue ? 390 : 330;
     const newBest = this.state.score > 0 && this.state.score >= this.state.best;
 
-    const dim = this.add.rectangle(0, 0, WIDTH, HEIGHT, 0x5b4a3a, 0.35).setOrigin(0).setInteractive();
-    const panel = this.add.graphics();
-    panel.fillStyle(0x000000, 0.08);
-    panel.fillRoundedRect(70, 316, WIDTH - 140, panelH, 28);
-    panel.fillStyle(COLORS.background, 1);
-    panel.fillRoundedRect(70, 310, WIDTH - 140, panelH, 28);
-
-    const title = this.add
-      .text(WIDTH / 2, 365, 'No room to grow', { fontFamily: FONT, fontSize: '32px', color: CSS.text, fontStyle: 'bold' })
-      .setOrigin(0.5);
-    const score = this.add
-      .text(WIDTH / 2, 440, String(this.state.score), { fontFamily: FONT, fontSize: '68px', color: CSS.text, fontStyle: 'bold' })
-      .setOrigin(0.5);
-    const best = this.add
-      .text(WIDTH / 2, 505, newBest ? 'New best score!' : `Best ${this.state.best}`, {
-        fontFamily: FONT,
-        fontSize: '22px',
-        color: newBest ? CSS.accent : CSS.textSoft,
-        fontStyle: newBest ? 'bold' : 'normal',
-      })
-      .setOrigin(0.5);
-
-    const btnBg = this.add.graphics();
-    btnBg.fillStyle(COLORS.accent, 1);
-    btnBg.fillRoundedRect(WIDTH / 2 - 110, 545, 220, 62, 31);
-    const btnText = this.add
-      .text(WIDTH / 2, 576, 'Plant again', { fontFamily: FONT, fontSize: '26px', color: CSS.white, fontStyle: 'bold' })
-      .setOrigin(0.5);
-    const hit = this.add
-      .zone(WIDTH / 2, 576, 220, 62)
-      .setInteractive({ useHandCursor: true })
-      .on('pointerdown', () => this.restart());
-
-    const items: Phaser.GameObjects.GameObject[] = [dim, panel, title, score, best, btnBg, btnText, hit];
+    const items = this.panel(310, panelH);
+    items.push(
+      this.text(WIDTH / 2, 365, 'No room to grow', 32, t.text, true),
+      this.text(WIDTH / 2, 440, String(this.state.score), 68, t.text, true),
+      this.text(WIDTH / 2, 505, newBest ? 'New best score!' : `Best ${this.state.best}`, 22, newBest ? t.accent : t.textSoft, newBest),
+      ...this.pill(WIDTH / 2, 576, 220, 'Plant again', true, () => this.restart()),
+    );
     if (canRescue) {
-      const rescue = this.add
-        .text(WIDTH / 2, 650, '↶ Undo last move (1 left)', {
-          fontFamily: FONT,
-          fontSize: '20px',
-          color: CSS.accent,
-          fontStyle: 'bold',
-          padding: { x: 12, y: 8 },
-        })
-        .setOrigin(0.5)
-        .setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => this.undoMove());
-      items.push(rescue);
+      items.push(
+        this.text(WIDTH / 2, 650, '↶ Undo last move (1 left)', 20, t.accent, true)
+          .setPadding(12, 8, 12, 8)
+          .setInteractive({ useHandCursor: true })
+          .on('pointerdown', () => this.undoMove()),
+      );
     }
     this.overlay = this.add.container(0, 0, items).setDepth(100).setAlpha(0);
     this.tweens.add({ targets: this.overlay, alpha: 1, duration: 300 });
@@ -552,7 +808,7 @@ export class GameScene extends Phaser.Scene {
     if (newBest) {
       for (let i = 0; i < 6; i++) {
         this.time.delayedCall(i * 120, () =>
-          this.petalBurst(Phaser.Math.Between(120, WIDTH - 120), Phaser.Math.Between(330, 420), i % TILE_COLORS.length),
+          this.petalBurst(Phaser.Math.Between(120, WIDTH - 120), Phaser.Math.Between(330, 420), i % t.tiles.length),
         );
       }
     }
@@ -574,10 +830,10 @@ export class GameScene extends Phaser.Scene {
     this.updateBest();
     this.updateUndoButton();
     this.sfx.pickUp();
-    this.popup('Rewound!', WIDTH / 2, BOARD_Y + BOARD_PX / 2, 36, CSS.accent);
+    this.popup('Rewound!', WIDTH / 2, BOARD_Y + BOARD_PX / 2, 36, css(this.theme.accent));
   }
 
-  /** Rebuilds every tile sprite from the logic board (used after an undo). */
+  /** Rebuilds every tile sprite from the logic board (after an undo or a theme change). */
   private syncBoardTiles(): void {
     this.tiles.flat().forEach((t) => {
       if (t) {
@@ -589,20 +845,20 @@ export class GameScene extends Phaser.Scene {
       row.map((v, c) => {
         if (v === 0) return null;
         const { x, y } = this.cellCenter(r, c);
-        return this.add.image(x, y, `tile-${v - 1}`).setDepth(2).setData('color', v - 1);
+        return this.add.image(x, y, this.tileKey(v - 1)).setDepth(2).setData('color', v - 1);
       }),
     );
   }
 
   private showHint(): void {
-    if (this.drag || this.overlay) return;
+    if (this.drag || this.overlay || this.modal) return;
     const hint = this.state.findHint();
     if (!hint) return;
     this.hideHint();
     const piece = this.state.tray[hint.trayIndex]!;
     piece.shape.cells.forEach(([dr, dc], i) => {
       const { x, y } = this.cellCenter(hint.row + dr, hint.col + dc);
-      const img = this.hintImages[i].setTexture(`tile-${piece.color}`).setPosition(x, y).setVisible(true).setAlpha(0.15);
+      const img = this.hintImages[i].setTexture(this.tileKey(piece.color)).setPosition(x, y).setVisible(true).setAlpha(0.15);
       this.tweens.add({ targets: img, alpha: 0.7, duration: 380, yoyo: true, repeat: 3, ease: 'Sine.easeInOut' });
     });
     const container = this.trayPieces[hint.trayIndex];
@@ -628,8 +884,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   private restart(): void {
+    // A game abandoned part way still counts as played. A finished game was already recorded.
+    if (!this.state.over && this.state.moves > 0) this.recordCurrentGame();
+
     this.overlay?.destroy();
     this.overlay = undefined;
+    this.closeModal();
     this.drag = null; // its container is destroyed by buildTray below
     this.hideGhost();
 

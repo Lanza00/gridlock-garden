@@ -46,6 +46,8 @@ export class Sfx {
   /** Phone vibration. Shares the sound toggle, so muting also silences haptics. */
   vibrate(pattern: number[]): void {
     if (this.muted || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    // Browsers only allow vibration after the player has tapped the page; skip it until then.
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
     try {
       navigator.vibrate(pattern);
     } catch {

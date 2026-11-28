@@ -14,6 +14,7 @@ import {
 import { randomPiece, type Cell, type Piece } from './pieces';
 import type { Rng } from './rng';
 import { scoreMove, type MoveScore } from './scoring';
+import type { GameSummary } from './stats';
 
 export const TRAY_SIZE = 3;
 /** Rescue moves allowed per game. */
@@ -34,7 +35,17 @@ interface Snapshot {
   best: number;
   streak: number;
   moves: number;
+  counters: Counters;
 }
+
+/** Per-game numbers that feed the stats screen. */
+interface Counters {
+  lines: number;
+  bestCombo: number;
+  biggestClear: number;
+}
+
+let nextGameId = 1;
 
 export interface PlaceResult {
   /** Board cells the piece now occupies (before any clear). */
@@ -71,6 +82,9 @@ export class Game {
   over = false;
   moves = 0;
   undosLeft = UNDOS_PER_GAME;
+  /** Unique per game, so stats can tell a rescued (undone) game from a new one. */
+  id = '';
+  private counters: Counters = { lines: 0, bestCombo: 0, biggestClear: 0 };
   private snapshot: Snapshot | null = null;
   private readonly rng: Rng;
 
@@ -85,6 +99,8 @@ export class Game {
     this.score = 0;
     this.streak = 0;
     this.moves = 0;
+    this.id = `${Date.now().toString(36)}-${nextGameId++}`;
+    this.counters = { lines: 0, bestCombo: 0, biggestClear: 0 };
     this.undosLeft = UNDOS_PER_GAME;
     this.snapshot = null;
     this.dealTray();
@@ -128,6 +144,7 @@ export class Game {
       best: this.best,
       streak: this.streak,
       moves: this.moves,
+      counters: { ...this.counters },
     };
 
     const placed = placeShape(this.board, piece.shape, row, col, piece.color);
@@ -141,6 +158,9 @@ export class Game {
     const score = scoreMove(piece.shape.cells.length, lineCount, this.streak, boardCleared);
     this.score += score.total;
     this.moves++;
+    this.counters.lines += lineCount;
+    this.counters.bestCombo = Math.max(this.counters.bestCombo, this.streak);
+    this.counters.biggestClear = Math.max(this.counters.biggestClear, lineCount);
 
     const newBest = this.score > this.best;
     if (newBest) this.best = this.score;
@@ -178,10 +198,23 @@ export class Game {
     this.best = snap.best;
     this.streak = snap.streak;
     this.moves = snap.moves;
+    this.counters = { ...snap.counters };
     this.undosLeft--;
     this.snapshot = null;
     this.over = !this.hasAnyMove();
     return true;
+  }
+
+  /** Totals for this game so far, for the stats screen. */
+  summary(): GameSummary {
+    return {
+      id: this.id,
+      score: this.score,
+      lines: this.counters.lines,
+      pieces: this.moves,
+      bestCombo: this.counters.bestCombo,
+      biggestClear: this.counters.biggestClear,
+    };
   }
 
   /**
