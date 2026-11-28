@@ -161,3 +161,93 @@ describe('best score storage', () => {
     expect(() => saveBest(undefined, 5)).not.toThrow();
   });
 });
+
+describe('undo', () => {
+  it('restores board, tray, score and streak from before the last move', () => {
+    const g = freshGame();
+    g.board = boardFrom(['XXXXXXX.', ...Array(7).fill('........')]);
+    g.tray = [piece('dot'), piece('square2'), piece('line3')];
+    const boardBefore = g.board.map((r) => r.slice());
+    const trayBefore = g.tray.slice();
+
+    g.place(0, 0, 7); // clears row 0
+    expect(g.score).toBeGreaterThan(0);
+    expect(g.streak).toBe(1);
+
+    expect(g.canUndo()).toBe(true);
+    expect(g.undo()).toBe(true);
+    expect(g.board).toEqual(boardBefore);
+    expect(g.tray).toEqual(trayBefore);
+    expect(g.score).toBe(0);
+    expect(g.streak).toBe(0);
+    expect(g.moves).toBe(0);
+  });
+
+  it('allows only one undo per game, and resets it on a new game', () => {
+    const g = freshGame();
+    g.tray = [piece('dot'), piece('dot'), piece('dot')];
+    expect(g.canUndo()).toBe(false); // nothing to undo yet
+    g.place(0, 0, 0);
+    expect(g.undo()).toBe(true);
+    g.place(0, 0, 0);
+    expect(g.canUndo()).toBe(false);
+    expect(g.undo()).toBe(false);
+    g.reset();
+    expect(g.undosLeft).toBe(1);
+  });
+
+  it('rescues a game that just ended', () => {
+    const g = freshGame();
+    g.board = boardFrom(Array.from({ length: 8 }, (_, r) => (r % 2 ? 'X.X.X.X.' : '.X.X.X.X')));
+    g.tray = [piece('dot'), piece('square2'), null];
+    g.place(0, 0, 0);
+    expect(g.over).toBe(true);
+    expect(g.undo()).toBe(true);
+    expect(g.over).toBe(false);
+    expect(g.tray[0]).not.toBeNull();
+  });
+
+  it('undoes a refill back to the previous tray', () => {
+    const g = freshGame();
+    g.tray = [null, null, piece('dot')];
+    const res = g.place(2, 4, 4)!;
+    expect(res.refilled).toBe(true);
+    g.undo();
+    expect(g.tray[0]).toBeNull();
+    expect(g.tray[1]).toBeNull();
+    expect(g.tray[2]?.shape.id).toBe('dot-0');
+  });
+
+  it('rolls the best score back with the move', () => {
+    const g = new Game({ rng: seededRng(5), best: 3 });
+    g.tray = [piece('square2'), piece('dot'), piece('dot')];
+    g.place(0, 0, 0);
+    expect(g.best).toBe(4);
+    g.undo();
+    expect(g.best).toBe(3);
+  });
+});
+
+describe('findHint', () => {
+  it('returns a legal move', () => {
+    const g = freshGame();
+    const hint = g.findHint()!;
+    expect(hint).not.toBeNull();
+    expect(g.canPlace(hint.trayIndex, hint.row, hint.col)).toBe(true);
+  });
+
+  it('prefers the move that clears the most lines', () => {
+    const g = freshGame();
+    g.board = boardFrom(['XXXXXXX.', ...Array(7).fill('........')]);
+    g.tray = [piece('square2'), piece('dot'), null];
+    expect(g.findHint()).toEqual({ trayIndex: 1, row: 0, col: 7, lines: 1 });
+  });
+
+  it('returns null when nothing fits', () => {
+    const g = freshGame();
+    g.board = boardFrom(Array(8).fill('XXXXXXXX'));
+    g.tray = [piece('dot'), null, null];
+    g.over = !g.hasAnyMove();
+    expect(g.findHint()).toBeNull();
+  });
+});

@@ -43,6 +43,16 @@ export class Sfx {
     osc.stop(t + duration + 0.02);
   }
 
+  /** Phone vibration. Shares the sound toggle, so muting also silences haptics. */
+  vibrate(pattern: number[]): void {
+    if (this.muted || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      /* some browsers throw when vibration is blocked; ignore */
+    }
+  }
+
   pickUp(): void {
     this.tone(520, 0.06, 0, 'triangle', 0.06);
   }

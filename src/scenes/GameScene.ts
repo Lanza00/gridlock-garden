@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { Sfx } from '../audio';
 import { BOARD_SIZE } from '../logic/board';
 import { Game, TRAY_SIZE, type PlaceResult } from '../logic/game';
+import { clearPattern, gameOverPattern, placePattern } from '../logic/haptics';
 import type { Cell, Piece } from '../logic/pieces';
 import { loadBest, safeLocalStorage, saveBest } from '../logic/storage';
 import { BOARD_PAD, CELL, COLORS, CSS, FONT, GAP, HEIGHT, TILE_COLORS, TILE_SHADES, WIDTH } from '../theme';
@@ -43,6 +44,9 @@ export class GameScene extends Phaser.Scene {
   private scoreText!: Phaser.GameObjects.Text;
   private bestText!: Phaser.GameObjects.Text;
   private muteText!: Phaser.GameObjects.Text;
+  private undoText!: Phaser.GameObjects.Text;
+  private hintImages: Phaser.GameObjects.Image[] = [];
+  private hintTimer?: Phaser.Time.TimerEvent;
   private displayedScore = 0;
   private scoreTween?: Phaser.Tweens.Tween;
   private overlay?: Phaser.GameObjects.Container;
@@ -66,7 +70,12 @@ export class GameScene extends Phaser.Scene {
       this.add.image(0, 0, 'tile-0').setAlpha(0.45).setVisible(false).setDepth(4),
     );
 
+    this.hintImages = Array.from({ length: 9 }, () =>
+      this.add.image(0, 0, 'tile-0').setVisible(false).setDepth(4),
+    );
+
     this.buildTray(true);
+    this.updateUndoButton();
 
     this.input.on('pointerdown', this.onPointerDown, this);
     this.input.on('pointermove', this.onPointerMove, this);
@@ -155,6 +164,15 @@ export class GameScene extends Phaser.Scene {
       this.updateMuteLabel();
     });
     this.updateMuteLabel();
+
+    this.undoText = this.makeButton(64, 118, '↶ Undo', () => this.undoMove());
+    this.makeButton(WIDTH - 64, 118, '✿ Hint', () => this.showHint());
+  }
+
+  private updateUndoButton(): void {
+    const ok = this.state.canUndo();
+    this.undoText.setAlpha(ok ? 1 : 0.4);
+    this.undoText.setText(this.state.undosLeft > 0 ? '↶ Undo' : '↶ Used');
   }
 
   private makeButton(x: number, y: number, label: string, onClick: () => void): Phaser.GameObjects.Text {
@@ -252,6 +270,7 @@ export class GameScene extends Phaser.Scene {
     const container = this.trayPieces[index];
     if (!container || !this.state.tray[index]) return;
 
+    this.hideHint();
     this.tweens.killTweensOf(container);
     this.drag = {
       index,
@@ -347,6 +366,7 @@ export class GameScene extends Phaser.Scene {
 
   private applyResult(result: PlaceResult, piece: Piece): void {
     this.sfx.place();
+    this.hideHint();
 
     for (const [r, c] of result.placedCells) {
       const { x, y } = this.cellCenter(r, c);
@@ -358,9 +378,11 @@ export class GameScene extends Phaser.Scene {
 
     const center = this.centerOf(result.placedCells);
     const lineCount = result.lines.rows.length + result.lines.cols.length;
+    if (lineCount === 0) this.sfx.vibrate(placePattern());
     if (lineCount > 0) {
       this.bloomClear(result.clearedCells, center);
       this.sfx.bloom(lineCount, result.streak);
+      this.sfx.vibrate(clearPattern(lineCount, result.streak));
       this.cameras.main.shake(120, 0.002 * Math.min(lineCount, 4));
     }
 
@@ -382,6 +404,7 @@ export class GameScene extends Phaser.Scene {
 
     if (result.refilled) this.buildTray(true);
     else this.refreshTrayFit();
+    this.updateUndoButton();
 
     if (result.gameOver) this.time.delayedCall(lineCount > 0 ? 900 : 600, () => this.showGameOver());
   }
@@ -470,14 +493,17 @@ export class GameScene extends Phaser.Scene {
   private showGameOver(): void {
     if (this.overlay) return;
     this.sfx.gameOver();
+    this.sfx.vibrate(gameOverPattern());
+    const canRescue = this.state.canUndo();
+    const panelH = canRescue ? 390 : 330;
     const newBest = this.state.score > 0 && this.state.score >= this.state.best;
 
     const dim = this.add.rectangle(0, 0, WIDTH, HEIGHT, 0x5b4a3a, 0.35).setOrigin(0).setInteractive();
     const panel = this.add.graphics();
     panel.fillStyle(0x000000, 0.08);
-    panel.fillRoundedRect(70, 316, WIDTH - 140, 330, 28);
+    panel.fillRoundedRect(70, 316, WIDTH - 140, panelH, 28);
     panel.fillStyle(COLORS.background, 1);
-    panel.fillRoundedRect(70, 310, WIDTH - 140, 330, 28);
+    panel.fillRoundedRect(70, 310, WIDTH - 140, panelH, 28);
 
     const title = this.add
       .text(WIDTH / 2, 365, 'No room to grow', { fontFamily: FONT, fontSize: '32px', color: CSS.text, fontStyle: 'bold' })
@@ -505,7 +531,22 @@ export class GameScene extends Phaser.Scene {
       .setInteractive({ useHandCursor: true })
       .on('pointerdown', () => this.restart());
 
-    this.overlay = this.add.container(0, 0, [dim, panel, title, score, best, btnBg, btnText, hit]).setDepth(100).setAlpha(0);
+    const items: Phaser.GameObjects.GameObject[] = [dim, panel, title, score, best, btnBg, btnText, hit];
+    if (canRescue) {
+      const rescue = this.add
+        .text(WIDTH / 2, 650, '↶ Undo last move (1 left)', {
+          fontFamily: FONT,
+          fontSize: '20px',
+          color: CSS.accent,
+          fontStyle: 'bold',
+          padding: { x: 12, y: 8 },
+        })
+        .setOrigin(0.5)
+        .setInteractive({ useHandCursor: true })
+        .on('pointerdown', () => this.undoMove());
+      items.push(rescue);
+    }
+    this.overlay = this.add.container(0, 0, items).setDepth(100).setAlpha(0);
     this.tweens.add({ targets: this.overlay, alpha: 1, duration: 300 });
 
     if (newBest) {
@@ -517,6 +558,75 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // ------------------------------------------------------------ undo & hint
+
+  private undoMove(): void {
+    if (this.drag || !this.state.undo()) return;
+    this.overlay?.destroy();
+    this.overlay = undefined;
+    this.hideHint();
+    this.syncBoardTiles();
+    this.buildTray(false);
+    this.scoreTween?.stop();
+    this.displayedScore = this.state.score;
+    this.scoreText.setText(String(this.state.score));
+    saveBest(this.store, this.state.best);
+    this.updateBest();
+    this.updateUndoButton();
+    this.sfx.pickUp();
+    this.popup('Rewound!', WIDTH / 2, BOARD_Y + BOARD_PX / 2, 36, CSS.accent);
+  }
+
+  /** Rebuilds every tile sprite from the logic board (used after an undo). */
+  private syncBoardTiles(): void {
+    this.tiles.flat().forEach((t) => {
+      if (t) {
+        this.tweens.killTweensOf(t);
+        t.destroy();
+      }
+    });
+    this.tiles = this.state.board.map((row, r) =>
+      row.map((v, c) => {
+        if (v === 0) return null;
+        const { x, y } = this.cellCenter(r, c);
+        return this.add.image(x, y, `tile-${v - 1}`).setDepth(2).setData('color', v - 1);
+      }),
+    );
+  }
+
+  private showHint(): void {
+    if (this.drag || this.overlay) return;
+    const hint = this.state.findHint();
+    if (!hint) return;
+    this.hideHint();
+    const piece = this.state.tray[hint.trayIndex]!;
+    piece.shape.cells.forEach(([dr, dc], i) => {
+      const { x, y } = this.cellCenter(hint.row + dr, hint.col + dc);
+      const img = this.hintImages[i].setTexture(`tile-${piece.color}`).setPosition(x, y).setVisible(true).setAlpha(0.15);
+      this.tweens.add({ targets: img, alpha: 0.7, duration: 380, yoyo: true, repeat: 3, ease: 'Sine.easeInOut' });
+    });
+    const container = this.trayPieces[hint.trayIndex];
+    if (container) {
+      this.tweens.add({ targets: container, scale: TRAY_SCALE * 1.15, duration: 190, yoyo: true, repeat: 3, ease: 'Sine.easeInOut' });
+    }
+    this.hintTimer = this.time.delayedCall(3100, () => this.hideHint());
+  }
+
+  private hideHint(): void {
+    this.hintTimer?.remove();
+    this.hintTimer = undefined;
+    for (const img of this.hintImages) {
+      this.tweens.killTweensOf(img);
+      img.setVisible(false);
+    }
+    this.trayPieces.forEach((c) => {
+      if (c && this.drag?.container !== c && c.scale > TRAY_SCALE) {
+        this.tweens.killTweensOf(c);
+        c.setScale(TRAY_SCALE);
+      }
+    });
+  }
+
   private restart(): void {
     this.overlay?.destroy();
     this.overlay = undefined;
@@ -526,7 +636,9 @@ export class GameScene extends Phaser.Scene {
     this.tiles.flat().forEach((t) => t?.destroy());
     this.tiles = Array.from({ length: BOARD_SIZE }, () => new Array(BOARD_SIZE).fill(null));
 
+    this.hideHint();
     this.state.reset();
+    this.updateUndoButton();
     this.scoreTween?.stop();
     this.displayedScore = 0;
     this.scoreText.setText('0');

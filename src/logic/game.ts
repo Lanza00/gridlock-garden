@@ -1,6 +1,7 @@
 import {
   canPlace,
   canPlaceAnywhere,
+  cloneBoard,
   cellsInLines,
   clearLines,
   createBoard,
@@ -15,6 +16,25 @@ import type { Rng } from './rng';
 import { scoreMove, type MoveScore } from './scoring';
 
 export const TRAY_SIZE = 3;
+/** Rescue moves allowed per game. */
+export const UNDOS_PER_GAME = 1;
+
+export interface Hint {
+  trayIndex: number;
+  row: number;
+  col: number;
+  /** How many rows + columns this move would clear. */
+  lines: number;
+}
+
+interface Snapshot {
+  board: Board;
+  tray: (Piece | null)[];
+  score: number;
+  best: number;
+  streak: number;
+  moves: number;
+}
 
 export interface PlaceResult {
   /** Board cells the piece now occupies (before any clear). */
@@ -50,6 +70,8 @@ export class Game {
   streak = 0;
   over = false;
   moves = 0;
+  undosLeft = UNDOS_PER_GAME;
+  private snapshot: Snapshot | null = null;
   private readonly rng: Rng;
 
   constructor(options: GameOptions = {}) {
@@ -63,6 +85,8 @@ export class Game {
     this.score = 0;
     this.streak = 0;
     this.moves = 0;
+    this.undosLeft = UNDOS_PER_GAME;
+    this.snapshot = null;
     this.dealTray();
   }
 
@@ -97,6 +121,14 @@ export class Game {
   place(trayIndex: number, row: number, col: number): PlaceResult | null {
     if (!this.canPlace(trayIndex, row, col)) return null;
     const piece = this.tray[trayIndex]!;
+    this.snapshot = {
+      board: cloneBoard(this.board),
+      tray: this.tray.slice(),
+      score: this.score,
+      best: this.best,
+      streak: this.streak,
+      moves: this.moves,
+    };
 
     const placed = placeShape(this.board, piece.shape, row, col, piece.color);
     const lines = findFullLines(placed);
@@ -129,5 +161,55 @@ export class Game {
       gameOver: this.over,
       newBest,
     };
+  }
+
+  /** True when an undo is left and there is a move to take back (works after game over too). */
+  canUndo(): boolean {
+    return this.undosLeft > 0 && this.snapshot !== null;
+  }
+
+  /** Restores the board, tray, score and streak from before the last placement. */
+  undo(): boolean {
+    if (!this.canUndo()) return false;
+    const snap = this.snapshot!;
+    this.board = cloneBoard(snap.board);
+    this.tray = snap.tray.slice();
+    this.score = snap.score;
+    this.best = snap.best;
+    this.streak = snap.streak;
+    this.moves = snap.moves;
+    this.undosLeft--;
+    this.snapshot = null;
+    this.over = !this.hasAnyMove();
+    return true;
+  }
+
+  /**
+   * Suggests a legal move: the one that clears the most lines, preferring spots
+   * nearer the edges and corners so the middle of the board stays open.
+   */
+  findHint(): Hint | null {
+    if (this.over) return null;
+    const size = this.board.length;
+    let best: (Hint & { rank: number }) | null = null;
+    for (let trayIndex = 0; trayIndex < this.tray.length; trayIndex++) {
+      const piece = this.tray[trayIndex];
+      if (!piece) continue;
+      for (let row = 0; row <= size - piece.shape.height; row++) {
+        for (let col = 0; col <= size - piece.shape.width; col++) {
+          if (!canPlace(this.board, piece.shape, row, col)) continue;
+          const l = this.previewLines(trayIndex, row, col);
+          const lines = l.rows.length + l.cols.length;
+          const centerR = row + piece.shape.height / 2;
+          const centerC = col + piece.shape.width / 2;
+          const edgeness = Math.abs(centerR - size / 2) + Math.abs(centerC - size / 2);
+          const rank = lines * 100 + piece.shape.cells.length * 2 + edgeness;
+          if (!best || rank > best.rank) best = { trayIndex, row, col, lines, rank };
+        }
+      }
+    }
+    if (!best) return null;
+    const { trayIndex, row, col, lines } = best;
+    return { trayIndex, row, col, lines };
   }
 }

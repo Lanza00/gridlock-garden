@@ -19,6 +19,9 @@ Gridlock Garden is inspired by the block-puzzle genre popularised by **Block Bla
 - A piece only drops if every cell fits. Otherwise it springs back to the tray.
 - Fill a full row or column to clear it. Rows and columns clear at the same time, so crossing lines are worth a lot.
 - When all three pieces are used you get a new set. The game ends when none of your remaining pieces fit.
+- **Undo (once per game):** rewinds the board, pieces and score to before your last move. It also works from the game over screen, so you can rescue a game that just ended.
+- **Hint:** tap ✿ Hint and a good spot for one of your pieces pulses on the board (moves that clear lines come first).
+- **Haptics:** on phones that support it, placing a piece gives a short tap and clearing lines gives a stronger buzz. The ♪ toggle turns off sound and vibration together.
 
 ### Scoring
 
@@ -52,7 +55,8 @@ src/
     board.ts      Placement checks, line detection, simultaneous row/column clears
     pieces.ts     Shape catalogue generated from base shapes via rotation/mirroring, weighted dealing
     scoring.ts    Line bonus, combo multiplier, board-clear bonus
-    game.ts       Game state machine: tray, moves, streaks, refills, game over, best score
+    game.ts       Game state machine: tray, moves, streaks, refills, undo, hints, game over, best score
+    haptics.ts    Vibration patterns for placement, clears and game over
     rng.ts        Injectable / seeded random source for deterministic tests
     storage.ts    Safe localStorage wrapper for best score and mute setting
     *.test.ts     Vitest unit tests
