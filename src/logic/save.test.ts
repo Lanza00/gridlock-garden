@@ -86,6 +86,22 @@ describe('save and continue', () => {
     expect(loadSavedGame(store)).toBeNull();
   });
 
+  it('restores the combo window when continuing', () => {
+    const g = midGame(); // combo 1 after a clear
+    g.tray = [piece('dot'), piece('dot'), piece('dot')];
+    g.place(0, 5, 5); // a miss: 5 moves left
+    const copy = Game.fromState(deserializeGame(serializeGame(g.toState()))!);
+    expect(copy.streak).toBe(1);
+    expect(copy.comboMovesLeft()).toBe(5);
+  });
+
+  it('loads saves made before the combo window existed', () => {
+    const old = JSON.parse(serializeGame(midGame().toState()));
+    delete old.movesSinceClear;
+    const state = deserializeGame(JSON.stringify(old))!;
+    expect(state.movesSinceClear).toBe(0);
+  });
+
   it('ignores corrupt or tampered saves', () => {
     const good = JSON.parse(serializeGame(midGame().toState()));
     const bad = (patch: object) => JSON.stringify({ ...good, ...patch });

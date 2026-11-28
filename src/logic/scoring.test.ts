@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOARD_CLEAR_BONUS, comboMultiplier, lineBonus, scoreMove } from './scoring';
+import { BOARD_CLEAR_BONUS, COMBO_WINDOW, comboMultiplier, lineBonus, scoreMove } from './scoring';
 
 describe('scoring', () => {
   it('rewards multi-line clears more than single ones', () => {
@@ -11,8 +11,14 @@ describe('scoring', () => {
   it('grows the combo multiplier with the streak', () => {
     expect(comboMultiplier(0)).toBe(1);
     expect(comboMultiplier(1)).toBe(1);
-    expect(comboMultiplier(2)).toBe(1.5);
-    expect(comboMultiplier(4)).toBe(2.5);
+    expect(comboMultiplier(2)).toBe(1.25);
+    expect(comboMultiplier(5)).toBe(2);
+    expect(comboMultiplier(9)).toBe(3);
+    expect(comboMultiplier(41)).toBe(11); // no cap
+  });
+
+  it('gives combos a 6-move window', () => {
+    expect(COMBO_WINDOW).toBe(6);
   });
 
   it('scores a plain placement as one point per cell', () => {
@@ -20,7 +26,8 @@ describe('scoring', () => {
   });
 
   it('adds line bonus with combo multiplier', () => {
-    expect(scoreMove(3, 2, 2)).toEqual({ placement: 3, lines: 45, total: 48 });
+    // 2 lines = 30 points, combo 3 = x1.5 -> 45
+    expect(scoreMove(3, 2, 3)).toEqual({ placement: 3, lines: 45, total: 48 });
   });
 
   it('adds the board-clear bonus only when lines were cleared', () => {

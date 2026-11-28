@@ -32,7 +32,7 @@ Updates install automatically the next time you open the game while online.
 - You get three pieces at a time. Drag one onto the board; a ghost preview shows where it will land, and rows/columns it would complete glow.
 - A piece only drops if every cell fits. Otherwise it springs back to the tray.
 - Fill a full row or column to clear it. Rows and columns clear at the same time, so crossing lines are worth a lot.
-- When all three pieces are used you get a new set. The game ends when none of your remaining pieces fit.
+- When all three pieces are used you get a new set. At least one piece in every set fits, and about half the time one of them can complete a line. The game ends when none of your remaining pieces fit.
 - **Undo (once per game):** rewinds the board, pieces and score to before your last move. It also works from the game over screen, so you can rescue a game that just ended.
 - **Hint:** tap ✿ Hint and a good spot for one of your pieces pulses on the board (moves that clear lines come first).
 - **Haptics:** on phones that support it, placing a piece gives a short tap and clearing lines gives a stronger buzz. The ♪ toggle turns off sound and vibration together.
@@ -47,7 +47,7 @@ Updates install automatically the next time you open the game while online.
 | --- | --- |
 | Placing a piece | 1 per cell |
 | Clearing lines in one move | 1 → 10, 2 → 30, 3 → 60, 4 → 100 … |
-| Combo (consecutive moves that clear) | line points × 1, 1.5, 2, 2.5 … |
+| Combo (each clear adds 1; it breaks after 6 moves in a row with no clear) | line points × 1, 1.25, 1.5, 1.75 … (no cap) |
 | Clearing the whole board | +100 |
 
 Your best score is saved in the browser (`localStorage`). Sound effects are synthesized with the Web Audio API, so there are no audio files; the ♪ button mutes them.
@@ -78,6 +78,7 @@ src/
     haptics.ts    Vibration patterns for placement, clears and game over
     rng.ts        Injectable / seeded random source for deterministic tests
     leaderboard.ts  Supabase leaderboard client (plain fetch), nickname rules, ranks
+    dealer.ts     Deals each set of pieces: one always fits, ~50% chance of a line-clearing helper
     save.ts       Auto-save of the unfinished game for Continue (validated on load)
     stats.ts      Lifetime stats: recording games (rescued games replace, not double count), averages, storage
     storage.ts    Safe localStorage wrapper for best score and mute setting

@@ -11,9 +11,10 @@ import {
   type Board,
   type Lines,
 } from './board';
-import { randomPiece, type Cell, type Piece } from './pieces';
+import { dealPieces } from './dealer';
+import { ALL_SHAPES, type Cell, type Piece } from './pieces';
 import type { Rng } from './rng';
-import { scoreMove, type MoveScore } from './scoring';
+import { COMBO_WINDOW, scoreMove, type MoveScore } from './scoring';
 import type { GameSummary } from './stats';
 
 export const TRAY_SIZE = 3;
@@ -34,6 +35,7 @@ export interface Snapshot {
   score: number;
   best: number;
   streak: number;
+  movesSinceClear: number;
   moves: number;
   counters: Counters;
 }
@@ -54,6 +56,7 @@ export interface GameState {
   tray: (Piece | null)[];
   score: number;
   streak: number;
+  movesSinceClear: number;
   moves: number;
   over: boolean;
   undosLeft: number;
@@ -69,8 +72,10 @@ export interface PlaceResult {
   /** Cells removed by the clear (row/column overlaps counted once). */
   clearedCells: Cell[];
   score: MoveScore;
-  /** Combo streak after this move (0 when nothing was cleared). */
+  /** Combo after this move. It survives up to COMBO_WINDOW - 1 placements in a row that clear nothing. */
   streak: number;
+  /** Placements left to clear a line before the combo breaks (0 when there is no combo). */
+  comboMovesLeft: number;
   boardCleared: boolean;
   /** True when this move used the last tray piece and a new tray was dealt. */
   refilled: boolean;
@@ -92,7 +97,10 @@ export class Game {
   tray: (Piece | null)[] = [];
   score = 0;
   best: number;
+  /** Current combo: clears made without COMBO_WINDOW misses in a row. */
   streak = 0;
+  /** Placements since the last clear; the combo breaks when this reaches COMBO_WINDOW. */
+  movesSinceClear = 0;
   over = false;
   moves = 0;
   undosLeft = UNDOS_PER_GAME;
@@ -112,6 +120,7 @@ export class Game {
     this.board = createBoard();
     this.score = 0;
     this.streak = 0;
+    this.movesSinceClear = 0;
     this.moves = 0;
     // Time + counter + random: unique across players too, since the leaderboard rejects repeated ids.
     this.id = `${Date.now().toString(36)}-${nextGameId++}-${Math.random().toString(36).slice(2, 8)}`;
@@ -122,7 +131,8 @@ export class Game {
   }
 
   dealTray(): void {
-    this.tray = Array.from({ length: TRAY_SIZE }, () => randomPiece(this.rng));
+    // One piece always fits, and about half the time one can clear a line (see logic/dealer.ts).
+    this.tray = dealPieces(this.board, this.rng, ALL_SHAPES, TRAY_SIZE);
     this.over = !this.hasAnyMove();
   }
 
@@ -158,6 +168,7 @@ export class Game {
       score: this.score,
       best: this.best,
       streak: this.streak,
+      movesSinceClear: this.movesSinceClear,
       moves: this.moves,
       counters: { ...this.counters },
     };
@@ -168,7 +179,12 @@ export class Game {
     const clearedCells = cellsInLines(lines, placed.length);
     this.board = lineCount > 0 ? clearLines(placed, lines) : placed;
 
-    this.streak = lineCount > 0 ? this.streak + 1 : 0;
+    if (lineCount > 0) {
+      this.streak++;
+      this.movesSinceClear = 0;
+    } else if (++this.movesSinceClear >= COMBO_WINDOW) {
+      this.streak = 0;
+    }
     const boardCleared = lineCount > 0 && isEmpty(this.board);
     const score = scoreMove(piece.shape.cells.length, lineCount, this.streak, boardCleared);
     this.score += score.total;
@@ -191,11 +207,17 @@ export class Game {
       clearedCells,
       score,
       streak: this.streak,
+      comboMovesLeft: this.comboMovesLeft(),
       boardCleared,
       refilled,
       gameOver: this.over,
       newBest,
     };
+  }
+
+  /** Placements left to clear a line before the combo breaks (0 when there is no combo). */
+  comboMovesLeft(): number {
+    return this.streak > 0 ? COMBO_WINDOW - this.movesSinceClear : 0;
   }
 
   /** True when an undo is left and there is a move to take back (works after game over too). */
@@ -212,6 +234,7 @@ export class Game {
     this.score = snap.score;
     this.best = snap.best;
     this.streak = snap.streak;
+    this.movesSinceClear = snap.movesSinceClear;
     this.moves = snap.moves;
     this.counters = { ...snap.counters };
     this.undosLeft--;
@@ -228,6 +251,7 @@ export class Game {
       tray: this.tray.slice(),
       score: this.score,
       streak: this.streak,
+      movesSinceClear: this.movesSinceClear,
       moves: this.moves,
       over: this.over,
       undosLeft: this.undosLeft,
@@ -247,6 +271,7 @@ export class Game {
     game.score = state.score;
     game.best = Math.max(game.best, state.score);
     game.streak = state.streak;
+    game.movesSinceClear = state.movesSinceClear;
     game.moves = state.moves;
     game.undosLeft = state.undosLeft;
     game.counters = { ...state.counters };

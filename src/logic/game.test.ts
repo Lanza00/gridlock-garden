@@ -58,7 +58,7 @@ describe('Game', () => {
     expect(res.score.total).toBe(131);
   });
 
-  it('builds a combo streak on consecutive clears and resets it on a miss', () => {
+  it('builds a combo on back-to-back clears', () => {
     const g = freshGame();
     g.board = boardFrom([
       'XXXXXXX.',
@@ -74,8 +74,46 @@ describe('Game', () => {
     expect(g.place(0, 0, 7)!.streak).toBe(1);
     const second = g.place(1, 1, 7)!;
     expect(second.streak).toBe(2);
-    expect(second.score.total).toBe(1 + 15);
-    expect(g.place(2, 5, 5)!.streak).toBe(0);
+    // 1 cell + 10 line points x1.25 (combo 2), rounded
+    expect(second.score.total).toBe(1 + 13);
+    expect(second.comboMovesLeft).toBe(6);
+  });
+
+  it('keeps the combo through up to 5 moves without a clear, and breaks it on the 6th', () => {
+    const g = freshGame();
+    g.board = boardFrom(['XXXXXXX.', ...Array(7).fill('........')]);
+    g.tray = [piece('dot'), piece('dot'), piece('dot')];
+    g.place(0, 0, 7); // clear -> combo 1
+    expect(g.streak).toBe(1);
+
+    // Five dots that clear nothing: the combo survives, counting down.
+    const spots = [[3, 0], [3, 2], [3, 4], [5, 0], [5, 2]];
+    spots.forEach(([r, c], i) => {
+      g.tray = [piece('dot'), piece('dot'), piece('dot')];
+      const res = g.place(0, r, c)!;
+      expect(res.streak).toBe(1);
+      expect(res.comboMovesLeft).toBe(5 - i);
+    });
+
+    // The 6th miss in a row breaks it.
+    g.tray = [piece('dot'), piece('dot'), piece('dot')];
+    const broken = g.place(0, 5, 4)!;
+    expect(broken.streak).toBe(0);
+    expect(broken.comboMovesLeft).toBe(0);
+  });
+
+  it('a clear inside the window grows the combo and refills the window', () => {
+    const g = freshGame();
+    g.board = boardFrom(['XXXXXXX.', 'XXXXXXX.', ...Array(6).fill('........')]);
+    g.tray = [piece('dot'), piece('dot'), piece('dot')];
+    g.place(0, 0, 7); // combo 1
+    g.place(1, 4, 4); // miss, 5 left
+    g.place(2, 6, 6); // miss, 4 left
+    g.tray = [piece('dot'), piece('dot'), piece('dot')];
+    const res = g.place(0, 1, 7)!; // clear row 1
+    expect(res.streak).toBe(2);
+    expect(res.comboMovesLeft).toBe(6);
+    expect(g.summary().bestCombo).toBe(2);
   });
 
   it('deals a new tray once all three pieces are used', () => {

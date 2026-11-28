@@ -80,7 +80,9 @@ export function deserializeGame(raw: string | null | undefined): GameState | nul
   }
   if (!f || f.v !== VERSION || typeof f.id !== 'string') return null;
   if (!validBoard(f.board) || !validCounters(f.counters)) return null;
-  if (![f.score, f.streak, f.moves, f.undosLeft].every(isCount)) return null;
+  // Saves made before the combo window existed don't have movesSinceClear.
+  const movesSinceClear = f.movesSinceClear ?? 0;
+  if (![f.score, f.streak, movesSinceClear, f.moves, f.undosLeft].every(isCount)) return null;
   const tray = readTray(f.tray);
   if (!tray) return null;
 
@@ -89,8 +91,9 @@ export function deserializeGame(raw: string | null | undefined): GameState | nul
     const s = f.snapshot;
     const snapTray = readTray(s.tray);
     if (!snapTray || !validBoard(s.board) || !validCounters(s.counters)) return null;
-    if (![s.score, s.best, s.streak, s.moves].every(isCount)) return null;
-    snapshot = { ...s, tray: snapTray };
+    const snapMoves = s.movesSinceClear ?? 0;
+    if (![s.score, s.best, s.streak, snapMoves, s.moves].every(isCount)) return null;
+    snapshot = { ...s, movesSinceClear: snapMoves, tray: snapTray };
   }
 
   return {
@@ -99,6 +102,7 @@ export function deserializeGame(raw: string | null | undefined): GameState | nul
     tray,
     score: f.score,
     streak: f.streak,
+    movesSinceClear,
     moves: f.moves,
     over: !!f.over,
     undosLeft: f.undosLeft,

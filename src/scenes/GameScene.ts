@@ -335,8 +335,18 @@ export class GameScene extends Phaser.Scene {
     this.muteText.setAlpha(this.sfx.muted ? 0.6 : 1);
   }
 
+  /** The line under the score: the best score, or the live combo and how long it has left. */
   private updateBest(): void {
-    this.bestText.setText(`Best ${this.state.best}`);
+    const t = this.theme;
+    const left = this.state.comboMovesLeft();
+    if (this.state.streak >= 2 && !this.state.over) {
+      this.bestText
+        .setText(`🔥 Combo ×${this.state.streak} · ${left} ${left === 1 ? 'move' : 'moves'} left`)
+        .setColor(css(left <= 2 ? t.text : t.accent))
+        .setFontStyle('bold');
+    } else {
+      this.bestText.setText(`Best ${this.state.best}`).setColor(css(t.textSoft)).setFontStyle('normal');
+    }
   }
 
   private animateScore(): void {
@@ -529,7 +539,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.popup(`+${result.score.total}`, center.x, center.y - 10, lineCount > 0 ? 40 : 28, css(this.theme.text));
-    if (result.streak >= 2) {
+    if (lineCount > 0 && result.streak >= 2) {
       this.popup(`Combo x${result.streak}!`, WIDTH / 2, BOARD_Y + BOARD_PX / 2 - 30, 44, accent, 150);
     } else if (lineCount >= 2) {
       this.popup(lineCount >= 3 ? 'Full bloom!' : 'Double bloom!', WIDTH / 2, BOARD_Y + BOARD_PX / 2 - 30, 40, accent, 150);
@@ -539,10 +549,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.animateScore();
-    if (result.newBest) {
-      saveBest(this.store, this.state.best);
-      this.updateBest();
-    }
+    if (result.newBest) saveBest(this.store, this.state.best);
+    this.updateBest();
 
     if (result.refilled) this.buildTray(true);
     else this.refreshTrayFit();

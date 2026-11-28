@@ -3,9 +3,15 @@ export function lineBonus(lines: number): number {
   return (10 * lines * (lines + 1)) / 2;
 }
 
-/** Streak 1 = x1, 2 = x1.5, 3 = x2, ... for consecutive placements that each clear at least one line. */
+/**
+ * How many placements in a row may clear nothing before a combo breaks.
+ * Each clear inside the window adds 1 to the combo; the 6th miss in a row resets it.
+ */
+export const COMBO_WINDOW = 6;
+
+/** Combo 1 = x1, 2 = x1.25, 3 = x1.5, 5 = x2, 9 = x3 ... No cap. Applies to line points only. */
 export function comboMultiplier(streak: number): number {
-  return streak <= 1 ? 1 : 1 + 0.5 * (streak - 1);
+  return streak <= 1 ? 1 : 1 + 0.25 * (streak - 1);
 }
 
 /** Extra points for wiping the whole board. */
