@@ -1014,8 +1014,8 @@ export class GameScene extends Phaser.Scene {
     status.setY(input.y).setText('✓ Posted!').setColor(css(t.accent));
 
     const [week, all] = await Promise.all([
-      this.leaderboard.rank(summary.score, 'weekly'),
-      this.leaderboard.rank(summary.score, 'all_time'),
+      this.leaderboard.rank(summary.score, 'weekly', name),
+      this.leaderboard.rank(summary.score, 'all_time', name),
     ]);
     if (status.active && week.ok && all.ok) {
       status.setText(`✓ Posted! #${week.value} this week · #${all.value} all time`);
@@ -1123,7 +1123,7 @@ export class GameScene extends Phaser.Scene {
       you.setText(`Not in this week's top 50 yet. Keep playing!`);
       return;
     }
-    const rank = await this.leaderboard.rank(postedBest, board);
+    const rank = await this.leaderboard.rank(postedBest, board, nickname);
     if (stale()) return;
     you.setText(
       rank.ok

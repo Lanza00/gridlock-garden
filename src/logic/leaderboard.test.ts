@@ -132,6 +132,12 @@ describe('LeaderboardClient', () => {
     expect(JSON.parse(calls[0].init.body as string)).toEqual({ p_score: 500, p_weekly: true });
   });
 
+  it('passes the nickname so your own older scores are left out of your rank', async () => {
+    const { fn, calls } = fakeFetch(200, 3);
+    await new LeaderboardClient(config, fn).rank(500, 'all_time', '  Petal ');
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ p_score: 500, p_weekly: false, p_nickname: 'Petal' });
+  });
+
   it('submits a game with its id and the cleaned nickname', async () => {
     const { fn, calls } = fakeFetch(201, '');
     const res = await new LeaderboardClient(config, fn).submit(' Petal  Pusher ', game);

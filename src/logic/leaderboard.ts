@@ -148,11 +148,16 @@ export class LeaderboardClient {
     return this.request(`${view}?select=nickname,score,lines,created_at`, { method: 'GET' }, (t) => JSON.parse(t) as LeaderboardEntry[]);
   }
 
-  /** Where a score places (1 = top). */
-  rank(score: number, board: Board): Promise<Result<number>> {
+  /**
+   * Where a score places (1 = top), counting other players rather than rows.
+   * Pass the player's nickname so their own older scores don't push them down.
+   */
+  rank(score: number, board: Board, nickname?: string): Promise<Result<number>> {
+    const body: Record<string, unknown> = { p_score: score, p_weekly: board === 'weekly' };
+    if (nickname) body.p_nickname = cleanNickname(nickname);
     return this.request(
       'rpc/score_rank',
-      { method: 'POST', body: JSON.stringify({ p_score: score, p_weekly: board === 'weekly' }) },
+      { method: 'POST', body: JSON.stringify(body) },
       (t) => Number(JSON.parse(t)),
     );
   }
