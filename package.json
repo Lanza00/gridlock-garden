@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "icons": "pwa-assets-generator"
+    "icons": "pwa-assets-generator",
+    "gen:sql": "node scripts/gen-profanity-sql.mjs"
   },
   "license": "MIT",
   "dependencies": {

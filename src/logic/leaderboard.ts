@@ -1,3 +1,4 @@
+import { isCleanNickname } from './profanity';
 import type { GameSummary } from './stats';
 import type { KeyValueStore } from './storage';
 
@@ -53,6 +54,7 @@ export function nicknameProblem(raw: string): string | null {
   if (name.length < NICKNAME_MIN) return `Use at least ${NICKNAME_MIN} characters`;
   if (name.length > NICKNAME_MAX) return `Use at most ${NICKNAME_MAX} characters`;
   if (!NICKNAME_PATTERN.test(name)) return 'Letters, numbers, spaces and _ . - only';
+  if (!isCleanNickname(name)) return 'Please pick a friendlier nickname';
   return null;
 }
 
@@ -101,6 +103,7 @@ export function classifyError(status: number, body: string): { error: Leaderboar
   if (body.includes('Too many scores') || body.includes('Daily score limit')) {
     return { error: 'rate_limited', message: 'Too many scores right now. Try again in a minute.' };
   }
+  if (body.includes('nickname_clean')) return { error: 'invalid', message: 'Please pick a friendlier nickname' };
   if (status === 400 || body.includes('23514')) return { error: 'invalid', message: "That score or nickname wasn't accepted." };
   return { error: 'unknown', message: 'The leaderboard had a problem. Try again later.' };
 }

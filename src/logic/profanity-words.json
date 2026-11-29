@@ -1,0 +1,6 @@
+{
+  "_about": "Nickname filter word list (English + Malay). The game and the database both use this file: after editing, run `npm run gen:sql` and re-run the generated migration in Supabase. 'anywhere' words are blocked even inside other words; 'whole' words only when they stand alone (so names like Cassandra, Dickson, Hancock, Nazira, Ashita, Fukuda or Pornchai are fine). 'allow' lists real words that would otherwise trip an 'anywhere' match.",
+  "anywhere": ["fuck", "fck", "fvck", "cunt", "nigger", "nigga", "faggot", "bitch", "whore", "pussy", "asshole", "bullshit", "shithead", "dipshit", "penis", "vagina", "bastard", "dildo", "blowjob", "pukimak", "puki", "lancau", "pundek", "butoh", "pantat", "jubur", "pepek", "bangang", "bangsat", "keparat", "lahanat", "haramjadah", "pornhub"],
+  "whole": ["shit", "ass", "dick", "cock", "fag", "nazi", "rape", "retard", "slut", "twat", "wank", "prick", "tit", "hoe", "sex", "babi", "sial", "celaka", "bodoh", "anjing", "kote", "fuk", "porn", "sundal", "kimak"],
+  "allow": ["scunthorpe", "penistone", "matsushita", "shitake", "shiitake"]
+}
