@@ -16,7 +16,7 @@ import type { KeyValueStore } from './storage';
 import { boardFrom, piece } from './testUtils';
 
 function game(id: string, over: Partial<GameSummary> = {}): GameSummary {
-  return { id, score: 100, lines: 4, pieces: 20, bestCombo: 2, biggestClear: 1, ...over };
+  return { id, score: 100, lines: 4, pieces: 20, bestCombo: 2, biggestClear: 1, gardensCleared: 0, ...over };
 }
 
 function memoryStore(): KeyValueStore & { data: Record<string, string> } {
@@ -37,6 +37,7 @@ describe('recordGame', () => {
       totalPieces: 18,
       bestCombo: 3,
       biggestClear: 2,
+      gardensCleared: 0,
       recent: [120],
     });
   });
@@ -55,6 +56,14 @@ describe('recordGame', () => {
     const start = emptyStats();
     recordGame(start, game('a'));
     expect(start).toEqual(emptyStats());
+  });
+
+  it('adds up gardens cleared, and replaces them when a rescued game is recorded again', () => {
+    let s = recordGame(emptyStats(), game('a', { gardensCleared: 2 }));
+    s = recordGame(s, game('b', { gardensCleared: 1 }));
+    expect(s.gardensCleared).toBe(3);
+    s = recordGame(s, game('b', { gardensCleared: 2 }));
+    expect(s.gardensCleared).toBe(4);
   });
 
   it('ignores games with no moves', () => {
@@ -103,6 +112,13 @@ describe('stats storage', () => {
     const s = recordGame(emptyStats(), game('a'));
     saveStats(store, s);
     expect(loadStats(store)).toEqual(s);
+  });
+
+  it('loads stats saved before gardens cleared were counted', () => {
+    const store = memoryStore();
+    const { gardensCleared: _g, ...old } = recordGame(emptyStats(), game('a'));
+    store.data[STATS_KEY] = JSON.stringify(old);
+    expect(loadStats(store)).toMatchObject({ gamesPlayed: 1, gardensCleared: 0 });
   });
 
   it('falls back to empty stats for missing or bad data', () => {

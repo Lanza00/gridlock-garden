@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canPlaceAnywhere, createBoard } from './board';
-import { canClearLine, dealPieces, HELPER_CHANCE, pickWeighted } from './dealer';
+import { canClearLine, CROWDED_FILL, dealPieces, fillRatio, HELPER_CHANCE, pickWeighted } from './dealer';
 import { ALL_SHAPES } from './pieces';
 import { seededRng } from './rng';
 import { boardFrom, shape } from './testUtils';
@@ -70,6 +70,33 @@ describe('dealPieces', () => {
       if (tray.some((p) => canClearLine(dotOnly, p.shape))) helped++;
     }
     expect(helped / 1000).toBeLessThan(0.32);
+  });
+
+  it('measures how full the board is', () => {
+    expect(fillRatio(createBoard())).toBe(0);
+    expect(fillRatio(checker)).toBe(0.5);
+    expect(fillRatio(boardFrom(Array(8).fill('XXXXXXXX')))).toBe(1);
+  });
+
+  it('always deals a line-clearing piece once the board is more than half full', () => {
+    expect(CROWDED_FILL).toBe(0.5);
+    // The game from the screenshot: crowded, and only a few shapes can finish a line.
+    const crowded = boardFrom([
+      '.....XX.',
+      '.....XX.',
+      '.XX.XXX.',
+      '.XXXXXX.',
+      'XXXXX.XX',
+      '.XXXX..X',
+      '.XXXXX.X',
+      '..XXXXXX',
+    ]);
+    expect(fillRatio(crowded)).toBeGreaterThan(0.5);
+    for (let seed = 1; seed <= 300; seed++) {
+      // Even with the normal helper switched off, a crowded board still gets one.
+      const tray = dealPieces(crowded, seededRng(seed), ALL_SHAPES, 3, { helperChance: 0 });
+      expect(tray.some((p) => canClearLine(crowded, p.shape))).toBe(true);
+    }
   });
 
   it('always deals at least one piece that fits, when any shape does', () => {

@@ -50,7 +50,10 @@ function validBoard(b: unknown): b is Board {
 
 function validCounters(c: unknown): c is Counters {
   const x = c as Counters;
-  return !!x && isCount(x.lines) && isCount(x.bestCombo) && isCount(x.biggestClear);
+  if (!x || !isCount(x.lines) || !isCount(x.bestCombo) || !isCount(x.biggestClear)) return false;
+  // Saves from before gardensCleared existed don't have it.
+  x.gardensCleared ??= 0;
+  return isCount(x.gardensCleared);
 }
 
 function readTray(t: unknown): (Piece | null)[] | undefined {

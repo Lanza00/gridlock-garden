@@ -7,6 +7,7 @@ import { dragMultiplier, dragPosition, type DragOrigin } from '../logic/drag';
 import { Game, TRAY_SIZE, type PlaceResult } from '../logic/game';
 import { clearPattern, gameOverPattern, placePattern } from '../logic/haptics';
 import type { Cell, Piece } from '../logic/pieces';
+import { BOARD_CLEAR_BONUS } from '../logic/scoring';
 import { averageScore, emptyStats, loadStats, recordGame, saveStats, type Stats } from '../logic/stats';
 import {
   canSubmit,
@@ -545,7 +546,8 @@ export class GameScene extends Phaser.Scene {
       this.popup(lineCount >= 3 ? 'Full bloom!' : 'Double bloom!', WIDTH / 2, BOARD_Y + BOARD_PX / 2 - 30, 40, accent, 150);
     }
     if (result.boardCleared) {
-      this.popup('Garden cleared! +100', WIDTH / 2, BOARD_Y + BOARD_PX / 2 + 30, 32, accent, 300);
+      this.popup(`Garden cleared! +${BOARD_CLEAR_BONUS}`, WIDTH / 2, BOARD_Y + BOARD_PX / 2 + 30, 34, accent, 300);
+      this.gardenClearCelebration();
     }
 
     this.animateScore();
@@ -628,6 +630,19 @@ export class GameScene extends Phaser.Scene {
         ease: 'Cubic.easeOut',
         onComplete: () => petal.destroy(),
       });
+    }
+  }
+
+  /** A whole-board petal shower for clearing the garden completely. */
+  private gardenClearCelebration(): void {
+    const t = this.theme;
+    this.cameras.main.flash(250, 255, 255, 255, false);
+    for (let r = 0; r < BOARD_SIZE; r++) {
+      for (let c = 0; c < BOARD_SIZE; c++) {
+        const { x, y } = this.cellCenter(r, c);
+        const delay = 350 + (r + c) * 45;
+        this.time.delayedCall(delay, () => this.petalBurst(x, y, (r + c) % t.tiles.length));
+      }
     }
   }
 
@@ -806,6 +821,7 @@ export class GameScene extends Phaser.Scene {
       ['Lines cleared', s.totalLines],
       ['Best combo', s.bestCombo],
       ['Biggest single clear', s.biggestClear],
+      ['Gardens cleared', s.gardensCleared],
       ['Pieces placed', s.totalPieces],
     ];
     const left = PANEL_X + 34;
@@ -821,7 +837,7 @@ export class GameScene extends Phaser.Scene {
     });
 
     // Last 10 scores as a small bar chart, oldest on the left.
-    const chartTop = top + 400;
+    const chartTop = top + 430;
     const chartH = 120;
     items.push(
       this.add

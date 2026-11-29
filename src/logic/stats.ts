@@ -12,6 +12,7 @@ export interface GameSummary {
   pieces: number;
   bestCombo: number;
   biggestClear: number;
+  gardensCleared: number;
 }
 
 export interface Stats {
@@ -22,6 +23,8 @@ export interface Stats {
   totalPieces: number;
   bestCombo: number;
   biggestClear: number;
+  /** Times the whole board was cleared, across all games. */
+  gardensCleared: number;
   /** Last scores, oldest first, at most RECENT_LIMIT. */
   recent: number[];
   /** The most recent record and the all-time bests from before it, so it can be replaced exactly. */
@@ -43,6 +46,7 @@ export function emptyStats(): Stats {
     totalPieces: 0,
     bestCombo: 0,
     biggestClear: 0,
+    gardensCleared: 0,
     recent: [],
   };
 }
@@ -61,6 +65,7 @@ function withoutLast(stats: Stats): Stats {
     totalPieces: stats.totalPieces - last.game.pieces,
     bestCombo: last.prevBestCombo,
     biggestClear: last.prevBiggestClear,
+    gardensCleared: stats.gardensCleared - (last.game.gardensCleared ?? 0),
     recent,
   };
 }
@@ -85,6 +90,7 @@ export function recordGame(stats: Stats, game: GameSummary): Stats {
     totalPieces: base.totalPieces + game.pieces,
     bestCombo: Math.max(base.bestCombo, game.bestCombo),
     biggestClear: Math.max(base.biggestClear, game.biggestClear),
+    gardensCleared: base.gardensCleared + game.gardensCleared,
     recent,
     last: {
       game: { ...game },
@@ -124,6 +130,8 @@ export function loadStats(store: KeyValueStore | undefined): Stats {
       if (!isCount(v)) return emptyStats();
       stats[key] = Math.floor(v);
     }
+    // Added later: older saved stats don't have it.
+    if (isCount(data.gardensCleared)) stats.gardensCleared = Math.floor(data.gardensCleared);
     if (Array.isArray(data.recent)) stats.recent = data.recent.filter(isCount).slice(-RECENT_LIMIT);
     if (data.last && typeof data.last.game?.id === 'string') stats.last = data.last;
     return stats;

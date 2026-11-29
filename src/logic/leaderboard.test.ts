@@ -17,7 +17,7 @@ import type { GameSummary } from './stats';
 import type { KeyValueStore } from './storage';
 
 const config = { url: 'https://demo.supabase.co', key: 'sb_publishable_test' };
-const game: GameSummary = { id: 'game-123', score: 240, lines: 8, pieces: 30, bestCombo: 2, biggestClear: 2 };
+const game: GameSummary = { id: 'game-123', score: 240, lines: 8, pieces: 30, bestCombo: 2, biggestClear: 2, gardensCleared: 0 };
 
 function memoryStore(): KeyValueStore {
   const data: Record<string, string> = {};

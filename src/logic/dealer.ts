@@ -9,8 +9,22 @@ import { randInt, type Rng } from './rng';
  */
 export const HELPER_CHANCE = 0.5;
 
+/**
+ * Once more than this share of the board is filled, every new set includes a
+ * line-clearing piece (when one exists), so a crowded board is never hopeless.
+ */
+export const CROWDED_FILL = 0.5;
+
 export interface DealOptions {
   helperChance?: number;
+  crowdedFill?: number;
+}
+
+/** Share of the board's cells that are filled, from 0 to 1. */
+export function fillRatio(board: Board): number {
+  const cells = board.length * board.length;
+  const filled = board.reduce((n, row) => n + row.filter((v) => v !== 0).length, 0);
+  return cells === 0 ? 0 : filled / cells;
 }
 
 /** Each shape's chance of being dealt, so helper and rescue picks feel like normal deals. */
@@ -45,11 +59,13 @@ export function pickWeighted(shapes: readonly Shape[], rng: Rng): Shape {
 /**
  * Deals a new set of pieces for the current board:
  * 1. Three random pieces, weighted by shape family (as before).
- * 2. Helper: with `helperChance`, one random slot is replaced by a piece that can clear a line, if any shape can.
+ * 2. Helper: with `helperChance` (always, once the board is more than `crowdedFill` full), one random
+ *    slot is replaced by a piece that can clear a line, if any shape can.
  * 3. Fair deal: if none of the pieces fits anywhere, one slot is replaced by a piece that does (if any shape fits).
  */
 export function dealPieces(board: Board, rng: Rng, shapes: readonly Shape[], size: number, options: DealOptions = {}): Piece[] {
-  const helperChance = options.helperChance ?? HELPER_CHANCE;
+  const crowded = fillRatio(board) > (options.crowdedFill ?? CROWDED_FILL);
+  const helperChance = crowded ? 1 : (options.helperChance ?? HELPER_CHANCE);
   const tray = Array.from({ length: size }, () => randomPiece(rng));
 
   if (rng() < helperChance && !tray.some((p) => canClearLine(board, p.shape))) {

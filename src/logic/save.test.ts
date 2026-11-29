@@ -102,6 +102,12 @@ describe('save and continue', () => {
     expect(state.movesSinceClear).toBe(0);
   });
 
+  it('loads saves made before gardens cleared were counted', () => {
+    const old = JSON.parse(serializeGame(midGame().toState()));
+    delete old.counters.gardensCleared;
+    expect(deserializeGame(JSON.stringify(old))!.counters.gardensCleared).toBe(0);
+  });
+
   it('ignores corrupt or tampered saves', () => {
     const good = JSON.parse(serializeGame(midGame().toState()));
     const bad = (patch: object) => JSON.stringify({ ...good, ...patch });

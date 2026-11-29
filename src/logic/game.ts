@@ -45,6 +45,8 @@ export interface Counters {
   lines: number;
   bestCombo: number;
   biggestClear: number;
+  /** Moves that left the board completely empty. */
+  gardensCleared: number;
 }
 
 let nextGameId = 1;
@@ -106,7 +108,7 @@ export class Game {
   undosLeft = UNDOS_PER_GAME;
   /** Unique per game, so stats can tell a rescued (undone) game from a new one. */
   id = '';
-  private counters: Counters = { lines: 0, bestCombo: 0, biggestClear: 0 };
+  private counters: Counters = { lines: 0, bestCombo: 0, biggestClear: 0, gardensCleared: 0 };
   private snapshot: Snapshot | null = null;
   private readonly rng: Rng;
 
@@ -124,7 +126,7 @@ export class Game {
     this.moves = 0;
     // Time + counter + random: unique across players too, since the leaderboard rejects repeated ids.
     this.id = `${Date.now().toString(36)}-${nextGameId++}-${Math.random().toString(36).slice(2, 8)}`;
-    this.counters = { lines: 0, bestCombo: 0, biggestClear: 0 };
+    this.counters = { lines: 0, bestCombo: 0, biggestClear: 0, gardensCleared: 0 };
     this.undosLeft = UNDOS_PER_GAME;
     this.snapshot = null;
     this.dealTray();
@@ -187,6 +189,7 @@ export class Game {
     }
     const boardCleared = lineCount > 0 && isEmpty(this.board);
     const score = scoreMove(piece.shape.cells.length, lineCount, this.streak, boardCleared);
+    if (boardCleared) this.counters.gardensCleared++;
     this.score += score.total;
     this.moves++;
     this.counters.lines += lineCount;
@@ -289,6 +292,7 @@ export class Game {
       pieces: this.moves,
       bestCombo: this.counters.bestCombo,
       biggestClear: this.counters.biggestClear,
+      gardensCleared: this.counters.gardensCleared,
     };
   }
 

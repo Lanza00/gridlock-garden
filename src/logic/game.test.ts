@@ -54,8 +54,9 @@ describe('Game', () => {
     expect(res.clearedCells).toHaveLength(15);
     expect(g.board.flat().every((v) => v === 0)).toBe(true);
     expect(res.boardCleared).toBe(true);
-    // 1 cell + 30 for two lines + 100 board clear
-    expect(res.score.total).toBe(131);
+    // 1 cell + 30 for two lines + 300 garden-clear bonus
+    expect(res.score.total).toBe(331);
+    expect(g.summary().gardensCleared).toBe(1);
   });
 
   it('builds a combo on back-to-back clears', () => {

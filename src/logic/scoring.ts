@@ -9,13 +9,16 @@ export function lineBonus(lines: number): number {
  */
 export const COMBO_WINDOW = 6;
 
-/** Combo 1 = x1, 2 = x1.25, 3 = x1.5, 5 = x2, 9 = x3 ... No cap. Applies to line points only. */
+/** The combo multiplier never goes above this (reached at combo 37). */
+export const MAX_COMBO_MULTIPLIER = 10;
+
+/** Combo 1 = x1, 2 = x1.25, 3 = x1.5, 5 = x2, 9 = x3 ... up to x10 at combo 37. Applies to line points only. */
 export function comboMultiplier(streak: number): number {
-  return streak <= 1 ? 1 : 1 + 0.25 * (streak - 1);
+  return streak <= 1 ? 1 : Math.min(MAX_COMBO_MULTIPLIER, 1 + 0.25 * (streak - 1));
 }
 
-/** Extra points for wiping the whole board. */
-export const BOARD_CLEAR_BONUS = 100;
+/** Extra points for wiping the whole board ("Garden cleared!"). */
+export const BOARD_CLEAR_BONUS = 300;
 
 export interface MoveScore {
   /** One point per cell placed. */
